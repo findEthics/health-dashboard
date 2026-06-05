@@ -1,0 +1,62 @@
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from app.api.deps import get_db, get_current_user
+from app.services.sync_service import SyncService
+
+router = APIRouter(prefix="/api/sync", tags=["sync"])
+
+
+@router.post("/run")
+async def trigger_sync(
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+):
+    """Trigger an incremental sync for the authenticated user."""
+    db = get_db()
+    user_id = user["id"]
+
+    conn = db.table("oauth_connections").select("id").eq("user_id", user_id).eq("provider", "google_health").eq("status", "active").maybe_single().execute()
+    if not conn or not conn.data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active Google Health connection")
+
+    # Check if a sync is already running
+    running = db.table("sync_runs").select("id").eq("user_id", user_id).eq("status", "running").maybe_single().execute()
+    if running and running.data:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A sync is already in progress")
+
+    background_tasks.add_task(SyncService.run_incremental, user_id)
+    return {"status": "started", "message": "Incremental sync triggered"}
+
+
+@router.get("/status")
+async def sync_status(user: dict = Depends(get_current_user)):
+    """Get the latest sync run status for the authenticated user."""
+    db = get_db()
+    user_id = user["id"]
+
+    result = db.table("sync_runs").select(
+        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end"
+    ).eq("user_id", user_id).order("started_at", desc=True).limit(1).maybe_single().execute()
+
+    if not result or not result.data:
+        return {"status": "never_synced", "last_run": None}
+
+    return {"status": result.data["status"], "last_run": result.data}
+
+
+@router.get("/history")
+async def sync_history(
+    limit: int = 20,
+    user: dict = Depends(get_current_user),
+):
+    """Get sync run history for the authenticated user."""
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="limit must be between 1 and 100")
+
+    db = get_db()
+    user_id = user["id"]
+
+    result = db.table("sync_runs").select(
+        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end"
+    ).eq("user_id", user_id).order("started_at", desc=True).limit(limit).execute()
+
+    return {"runs": result.data or [], "count": len(result.data or [])}

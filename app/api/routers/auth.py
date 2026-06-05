@@ -1,0 +1,317 @@
+import secrets
+import httpx
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, Request, Response, BackgroundTasks, HTTPException
+from fastapi.responses import RedirectResponse
+from app.config import get_settings
+from app.api.deps import get_db, get_current_user
+from app.services.encryption import encrypt, decrypt
+from app.schemas.auth import AuthStatusResponse
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
+GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+
+GOOGLE_SCOPES = [
+    "https://www.googleapis.com/auth/fitness.activity.read",
+    "https://www.googleapis.com/auth/fitness.sleep.read",
+    "https://www.googleapis.com/auth/fitness.heart_rate.read",
+    "https://www.googleapis.com/auth/fitness.body.read",
+    "openid",
+    "email",
+    "profile",
+]
+
+
+@router.get("/google/start")
+async def google_oauth_start(request: Request):
+    """Initiate Google OAuth flow."""
+    settings = get_settings()
+    state = secrets.token_urlsafe(32)
+    auth_url = _build_auth_url(settings, state)
+
+    response = RedirectResponse(url=auth_url)
+    response.set_cookie(
+        "oauth_state",
+        state,
+        httponly=True,
+        samesite="lax",
+        max_age=600
+    )
+    return response
+
+
+def _build_auth_url(settings, state: str) -> str:
+    """Build Google OAuth authorization URL."""
+    params = {
+        "client_id": settings.google_client_id,
+        "redirect_uri": settings.google_redirect_uri,
+        "response_type": "code",
+        "scope": " ".join(GOOGLE_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": state,
+    }
+    query = "&".join(f"{k}={v}" for k, v in params.items())
+    return f"{GOOGLE_AUTH_URL}?{query}"
+
+
+@router.get("/google/callback")
+async def google_oauth_callback(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    code: str = None,
+    state: str = None,
+    error: str = None,
+):
+    """
+    Handle Google OAuth callback.
+
+    Exchanges authorization code for tokens, stores encrypted credentials,
+    creates user session, and triggers initial data sync if first connection.
+    """
+    if error:
+        return RedirectResponse(url="/connect?error=oauth_denied")
+
+    if not code or not state:
+        return RedirectResponse(url="/connect?error=missing_params")
+
+    # Validate state
+    stored_state = request.cookies.get("oauth_state")
+    if not stored_state or stored_state != state:
+        return RedirectResponse(url="/connect?error=state_mismatch")
+
+    settings = get_settings()
+
+    # Exchange code for tokens
+    try:
+        async with httpx.AsyncClient() as client:
+            token_resp = await client.post(GOOGLE_TOKEN_URL, data={
+                "code": code,
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret,
+                "redirect_uri": settings.google_redirect_uri,
+                "grant_type": "authorization_code",
+            })
+            if token_resp.status_code != 200:
+                return RedirectResponse(url="/connect?error=token_exchange_failed")
+
+            tokens = token_resp.json()
+
+            # Get user info
+            userinfo_resp = await client.get(
+                GOOGLE_USERINFO_URL,
+                headers={"Authorization": f"Bearer {tokens['access_token']}"}
+            )
+            if userinfo_resp.status_code != 200:
+                return RedirectResponse(url="/connect?error=userinfo_failed")
+
+            userinfo = userinfo_resp.json()
+    except Exception:
+        return RedirectResponse(url="/connect?error=request_failed")
+
+    db = get_db()
+    google_subject_id = userinfo["id"]
+
+    # Upsert user
+    user_data = {
+        "google_subject_id": google_subject_id,
+        "display_name": userinfo.get("name"),
+        "email": userinfo.get("email"),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        user_result = db.table("users").upsert(
+            user_data,
+            on_conflict="google_subject_id"
+        ).execute()
+        user = user_result.data[0]
+        user_id = user["id"]
+    except Exception:
+        return RedirectResponse(url="/connect?error=user_creation_failed")
+
+    # Check if this is a first connection
+    try:
+        existing_conn = db.table("oauth_connections").select(
+            "id"
+        ).eq(
+            "user_id", user_id
+        ).eq(
+            "provider", "google_health"
+        ).maybe_single().execute()
+        is_first_connection = not existing_conn or existing_conn.data is None
+    except Exception:
+        is_first_connection = False
+
+    # Encrypt and store tokens
+    expires_at = None
+    if tokens.get("expires_in"):
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(seconds=tokens["expires_in"])
+        ).isoformat()
+
+    conn_data = {
+        "user_id": user_id,
+        "provider": "google_health",
+        "scopes_granted": GOOGLE_SCOPES,
+        "access_token_encrypted": encrypt(tokens["access_token"]),
+        "refresh_token_encrypted": encrypt(tokens.get("refresh_token", "")),
+        "access_token_expires_at": expires_at,
+        "status": "active",
+        "last_refresh_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        db.table("oauth_connections").upsert(
+            conn_data,
+            on_conflict="user_id,provider"
+        ).execute()
+    except Exception:
+        return RedirectResponse(url="/connect?error=token_storage_failed")
+
+    # Create session
+    session_token = secrets.token_urlsafe(48)
+    session_expires = datetime.now(timezone.utc) + timedelta(days=settings.session_expire_days)
+
+    try:
+        db.table("app_sessions").insert({
+            "user_id": user_id,
+            "session_token": session_token,
+            "expires_at": session_expires.isoformat(),
+        }).execute()
+    except Exception:
+        return RedirectResponse(url="/connect?error=session_creation_failed")
+
+    # Trigger initial backfill if first connection
+    if is_first_connection:
+        try:
+            from app.services.sync_service import SyncService
+            background_tasks.add_task(
+                SyncService.run_initial_backfill_task,
+                user_id,
+                tokens["access_token"]
+            )
+        except Exception:
+            pass  # Sync will be retried later
+
+    base = settings.frontend_url or ""
+    redirect_url = f"{base}/dashboard?sync=pending" if is_first_connection else f"{base}/dashboard"
+    response = RedirectResponse(url=redirect_url)
+    response.delete_cookie("oauth_state")
+    response.set_cookie(
+        "health_session",
+        session_token,
+        httponly=True,
+        samesite="strict",
+        secure=False,  # Set True in production (HTTPS)
+        max_age=settings.session_expire_days * 86400,
+        path="/",
+    )
+    return response
+
+
+@router.post("/disconnect")
+async def disconnect(request: Request, user: dict = Depends(get_current_user)):
+    """
+    Disconnect Google Health account.
+
+    Revokes refresh token and deletes session.
+    """
+    settings = get_settings()
+    db = get_db()
+    user_id = user["id"]
+
+    # Get refresh token to revoke
+    try:
+        conn = db.table("oauth_connections").select(
+            "refresh_token_encrypted"
+        ).eq(
+            "user_id", user_id
+        ).eq(
+            "provider", "google_health"
+        ).maybe_single().execute()
+
+        if conn and conn.data:
+            try:
+                refresh_token = decrypt(conn.data["refresh_token_encrypted"])
+                async with httpx.AsyncClient() as client:
+                    await client.post(
+                        GOOGLE_REVOKE_URL,
+                        params={"token": refresh_token}
+                    )
+            except Exception:
+                pass  # Best-effort revocation
+
+            db.table("oauth_connections").update(
+                {"status": "revoked"}
+            ).eq(
+                "user_id", user_id
+            ).execute()
+    except Exception:
+        pass
+
+    # Delete session
+    session_token = request.cookies.get("health_session")
+    if session_token:
+        try:
+            db.table("app_sessions").delete().eq(
+                "session_token", session_token
+            ).execute()
+        except Exception:
+            pass
+
+    response = Response(
+        content='{"status": "disconnected"}',
+        media_type="application/json"
+    )
+    response.delete_cookie("health_session")
+    return response
+
+
+@router.get("/status", response_model=AuthStatusResponse)
+async def auth_status(user: dict = Depends(get_current_user)):
+    """Get current authentication and sync status."""
+    db = get_db()
+    user_id = user["id"]
+
+    try:
+        conn = db.table("oauth_connections").select(
+            "scopes_granted, status"
+        ).eq(
+            "user_id", user_id
+        ).eq(
+            "provider", "google_health"
+        ).maybe_single().execute()
+    except Exception:
+        conn = {"data": None}
+
+    try:
+        last_sync = db.table("sync_runs").select(
+            "completed_at"
+        ).eq(
+            "user_id", user_id
+        ).eq(
+            "status", "completed"
+        ).order(
+            "completed_at", desc=True
+        ).limit(
+            1
+        ).maybe_single().execute()
+    except Exception:
+        last_sync = {"data": None}
+
+    connected = conn is not None and conn.data is not None and conn.data.get("status") == "active"
+
+    return AuthStatusResponse(
+        connected=connected,
+        user_id=user_id,
+        display_name=user.get("display_name"),
+        email=user.get("email"),
+        scopes_granted=conn.data.get("scopes_granted", []) if (conn and conn.data) else [],
+        last_sync_at=last_sync.data.get("completed_at") if (last_sync and last_sync.data) else None,
+    )
