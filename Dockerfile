@@ -6,9 +6,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 FROM node:20-alpine AS frontend-build
 WORKDIR /frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY frontend/ .
-RUN npm run build
+RUN npm run build && ls /static
 
 FROM python:3.11-slim
 WORKDIR /app
