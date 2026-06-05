@@ -3,12 +3,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-FROM node:20-alpine AS frontend-build
+FROM node:20-slim AS frontend-build
 WORKDIR /frontend
 COPY frontend/package*.json ./
-RUN npm ci --ignore-scripts
+RUN npm ci
 COPY frontend/ .
-RUN npm run build && ls /static
+RUN npm run build
 
 FROM python:3.11-slim
 WORKDIR /app
