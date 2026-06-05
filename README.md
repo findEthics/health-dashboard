@@ -7,4 +7,12 @@ sdk: docker
 pinned: false
 ---
 
-Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
+# Google Health Analytics Dashboard
+
+A personal health analytics dashboard built with FastAPI, React/TypeScript, and Google Fitness API.
+
+**Features:**
+- Google OAuth 2.0 integration
+- Steps sync pipeline (365-day backfill)
+- Supabase Postgres backend
+- Docker-based deployment
