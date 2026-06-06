@@ -196,3 +196,4 @@ Thumbs.db
 # Claude session artifacts
 .claude/
 handoffs/
+frontend/public/app-logo.png
