@@ -197,3 +197,5 @@ Thumbs.db
 .claude/
 handoffs/
 frontend/public/app-logo.png
+e2e/playwright-report/
+e2e/test-results/
