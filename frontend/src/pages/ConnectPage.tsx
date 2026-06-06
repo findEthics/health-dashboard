@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, Link } from 'react-router-dom'
 import api from '../lib/api'
 
 export function ConnectPage() {
@@ -60,6 +60,12 @@ export function ConnectPage() {
           We request read-only access to your fitness, sleep, heart rate, and body data.
           No data is shared or sold. Tokens are stored server-side only.
         </p>
+
+        <div className="mt-8 pt-6 border-t border-gray-800">
+          <Link to="/privacy" className="text-xs text-gray-500 hover:text-gray-400 transition-colors">
+            Privacy Policy
+          </Link>
+        </div>
       </div>
     </div>
   )

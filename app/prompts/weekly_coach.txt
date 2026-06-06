@@ -1,0 +1,9 @@
+Mode: Weekly Coach
+Week ending {date}. Last 14 days of data provided.
+
+Identify:
+1. The 2 strongest positive habits or trends in the last 14 days (with data)
+2. The 2 biggest gaps or weaknesses (with data)
+3. 2–4 specific, actionable next steps for next week
+
+Format as three labeled sections. Use bullet points within each section.

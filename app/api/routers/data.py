@@ -1,6 +1,11 @@
+from datetime import datetime, timezone, timedelta
+from collections import defaultdict
+
 from fastapi import APIRouter, Depends, Query
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_db
 from app.schemas.data import (
+    DailyMetricPoint,
+    IntradayPoint,
     OverviewResponse,
     StepsDailyResponse,
     StepsIntradayResponse,
@@ -16,107 +21,259 @@ router = APIRouter(prefix="/api", tags=["data"])
 
 
 def _parse_range(range_str: str) -> int:
-    """Parse range parameter to number of days."""
-    mapping = {
-        "7d": 7,
-        "30d": 30,
-        "90d": 90,
-        "180d": 180,
-        "365d": 365,
-        "all": 365
-    }
+    mapping = {"7d": 7, "30d": 30, "90d": 90, "180d": 180, "365d": 365, "all": 365}
     return mapping.get(range_str, 30)
+
+
+def _date_range_bounds(days: int) -> tuple[str, str]:
+    end = datetime.now(timezone.utc).date()
+    start = end - timedelta(days=days - 1)
+    return str(start), str(end)
 
 
 @router.get("/overview", response_model=OverviewResponse)
 async def get_overview(range: str = Query("30d"), user: dict = Depends(get_current_user)):
-    """Get health overview dashboard data."""
     days = _parse_range(range)
+    start_date, end_date = _date_range_bounds(days)
+    user_id = user["id"]
+    db = get_db()
+
+    rows = db.table("daily_metrics").select(
+        "metric_date,steps_total,steps_7d_avg,workout_count,workout_minutes_total,"
+        "sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
+    ).eq("user_id", user_id).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    steps_total = sum(r.get("steps_total") or 0 for r in rows)
+    steps_7d = next((r["steps_7d_avg"] for r in reversed(rows) if r.get("steps_7d_avg")), 0.0)
+    steps_30d = round(steps_total / days, 1) if days else 0.0
+    workouts_count = sum(r.get("workout_count") or 0 for r in rows)
+    workout_minutes = [r.get("workout_minutes_total") or 0 for r in rows if r.get("workout_count")]
+    workout_min_avg = round(sum(workout_minutes) / len(workout_minutes), 1) if workout_minutes else 0.0
+    sleep_7d = next((r["sleep_7d_avg"] for r in reversed(rows) if r.get("sleep_7d_avg")), 0.0)
+    rhr_latest = next((r["resting_heart_rate_avg"] for r in reversed(rows) if r.get("resting_heart_rate_avg")), None)
+    rhr_7d_vals = [r["resting_heart_rate_avg"] for r in rows[-7:] if r.get("resting_heart_rate_avg")]
+    rhr_7d_avg = round(sum(rhr_7d_vals) / len(rhr_7d_vals), 1) if rhr_7d_vals else None
+    weight_latest = next((r["weight_latest"] for r in reversed(rows) if r.get("weight_latest")), None)
+    weight_30d_ago = next((r["weight_latest"] for r in rows if r.get("weight_latest")), None)
+    weight_change = round(weight_latest - weight_30d_ago, 2) if weight_latest and weight_30d_ago else None
+
     return OverviewResponse(
         range_days=days,
-        steps_total=0,
-        steps_7d_avg=0,
-        steps_30d_avg=0,
-        workouts_count=0,
-        workout_minutes_avg=0,
-        sleep_7d_avg_hours=0,
+        steps_total=steps_total,
+        steps_7d_avg=steps_7d or 0.0,
+        steps_30d_avg=steps_30d,
+        workouts_count=workouts_count,
+        workout_minutes_avg=workout_min_avg,
+        sleep_7d_avg_hours=round((sleep_7d or 0) / 60, 2),
+        resting_hr_latest=rhr_latest,
+        resting_hr_7d_avg=rhr_7d_avg,
+        weight_latest=weight_latest,
+        weight_change_30d=weight_change,
         anomalies=[],
-        correlations=[]
+        correlations=[],
     )
 
 
 @router.get("/steps/daily", response_model=StepsDailyResponse)
 async def get_steps_daily(range: str = Query("365d"), user: dict = Depends(get_current_user)):
-    """Get daily steps data."""
-    return StepsDailyResponse(
-        range_days=_parse_range(range),
-        data=[],
-        rolling_7d=[],
-        rolling_30d=[]
-    )
+    days = _parse_range(range)
+    start_date, end_date = _date_range_bounds(days)
+    db = get_db()
+
+    rows = db.table("daily_metrics").select(
+        "metric_date,steps_total,steps_7d_avg"
+    ).eq("user_id", user["id"]).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    data = [DailyMetricPoint(date=r["metric_date"], value=r.get("steps_total")) for r in rows]
+    rolling_7d = [DailyMetricPoint(date=r["metric_date"], value=r.get("steps_7d_avg")) for r in rows]
+
+    steps_by_date = {r["metric_date"]: r.get("steps_total") for r in rows}
+    dates_sorted = sorted(steps_by_date.keys())
+    rolling_30d = []
+    for i, date in enumerate(dates_sorted):
+        window = [steps_by_date[d] for d in dates_sorted[max(0, i - 29): i + 1] if steps_by_date[d] is not None]
+        rolling_30d.append(DailyMetricPoint(date=date, value=round(sum(window) / len(window), 1) if window else None))
+
+    return StepsDailyResponse(range_days=days, data=data, rolling_7d=rolling_7d, rolling_30d=rolling_30d)
 
 
 @router.get("/steps/intraday", response_model=StepsIntradayResponse)
 async def get_steps_intraday(date: str = Query(...), user: dict = Depends(get_current_user)):
-    """Get intraday steps data for a specific date."""
-    return StepsIntradayResponse(date=date, data=[], cumulative=[])
+    db = get_db()
 
+    rows = db.table("samples").select(
+        "sample_time,value_numeric"
+    ).eq("user_id", user["id"]).eq("sample_type", "step_interval").gte("sample_time", f"{date}T00:00:00+00:00").lt("sample_time", f"{date}T23:59:59+00:00").order("sample_time").execute().data or []
 
-@router.get("/workouts", response_model=WorkoutsResponse)
-async def get_workouts(range: str = Query("365d"), user: dict = Depends(get_current_user)):
-    """Get workouts data."""
-    return WorkoutsResponse(
-        range_days=_parse_range(range),
-        sessions=[],
-        weekly_load=[],
-        type_distribution=[]
-    )
+    data = [IntradayPoint(time=r["sample_time"], value=r["value_numeric"]) for r in rows]
+    cumulative = []
+    running = 0.0
+    for pt in data:
+        running += pt.value
+        cumulative.append(IntradayPoint(time=pt.time, value=running))
 
-
-@router.get("/sleep", response_model=SleepResponse)
-async def get_sleep(range: str = Query("365d"), user: dict = Depends(get_current_user)):
-    """Get sleep data."""
-    return SleepResponse(
-        range_days=_parse_range(range),
-        sessions=[],
-        daily_duration=[]
-    )
+    return StepsIntradayResponse(date=date, data=data, cumulative=cumulative)
 
 
 @router.get("/heart/daily", response_model=HeartDailyResponse)
 async def get_heart_daily(range: str = Query("365d"), user: dict = Depends(get_current_user)):
-    """Get daily heart rate data."""
-    return HeartDailyResponse(
-        range_days=_parse_range(range),
-        resting=[],
-        average=[],
-        maximum=[]
-    )
+    days = _parse_range(range)
+    start_date, end_date = _date_range_bounds(days)
+    db = get_db()
+
+    rows = db.table("daily_metrics").select(
+        "metric_date,resting_heart_rate_avg,heart_rate_avg,heart_rate_max"
+    ).eq("user_id", user["id"]).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    resting = [DailyMetricPoint(date=r["metric_date"], value=r.get("resting_heart_rate_avg")) for r in rows]
+    average = [DailyMetricPoint(date=r["metric_date"], value=r.get("heart_rate_avg")) for r in rows]
+    maximum = [DailyMetricPoint(date=r["metric_date"], value=r.get("heart_rate_max")) for r in rows]
+
+    return HeartDailyResponse(range_days=days, resting=resting, average=average, maximum=maximum)
 
 
 @router.get("/heart/intraday", response_model=HeartIntradayResponse)
 async def get_heart_intraday(date: str = Query(...), user: dict = Depends(get_current_user)):
-    """Get intraday heart rate data for a specific date."""
-    return HeartIntradayResponse(date=date, data=[])
+    db = get_db()
+
+    rows = db.table("samples").select(
+        "sample_time,value_numeric"
+    ).eq("user_id", user["id"]).eq("sample_type", "heart_rate").gte("sample_time", f"{date}T00:00:00+00:00").lt("sample_time", f"{date}T23:59:59+00:00").order("sample_time").execute().data or []
+
+    data = [IntradayPoint(time=r["sample_time"], value=r["value_numeric"]) for r in rows]
+    return HeartIntradayResponse(date=date, data=data)
+
+
+@router.get("/workouts", response_model=WorkoutsResponse)
+async def get_workouts(range: str = Query("365d"), user: dict = Depends(get_current_user)):
+    days = _parse_range(range)
+    start_date, end_date = _date_range_bounds(days)
+    start_dt = f"{start_date}T00:00:00+00:00"
+    end_dt = f"{end_date}T23:59:59+00:00"
+    db = get_db()
+
+    rows = db.table("sessions").select(
+        "source_id,title,start_time,end_time,duration_minutes,summary_json"
+    ).eq("user_id", user["id"]).eq("session_type", "workout").gte("start_time", start_dt).lte("start_time", end_dt).order("start_time").execute().data or []
+
+    sessions = [
+        {
+            "id": r["source_id"],
+            "title": r["title"],
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "duration_minutes": r["duration_minutes"],
+            "activity_name": (r.get("summary_json") or {}).get("activity_name", r["title"]),
+        }
+        for r in rows
+    ]
+
+    weekly: dict[str, float] = defaultdict(float)
+    for r in rows:
+        week = datetime.fromisoformat(r["start_time"].replace("Z", "+00:00")).strftime("%Y-W%V")
+        weekly[week] += r.get("duration_minutes") or 0
+    weekly_load = [{"week": w, "minutes": round(m, 1)} for w, m in sorted(weekly.items())]
+
+    type_counts: dict[str, int] = defaultdict(int)
+    for s in sessions:
+        type_counts[s["activity_name"]] += 1
+    type_distribution = [{"activity": k, "count": v} for k, v in sorted(type_counts.items(), key=lambda x: -x[1])]
+
+    return WorkoutsResponse(range_days=days, sessions=sessions, weekly_load=weekly_load, type_distribution=type_distribution)
+
+
+@router.get("/sleep", response_model=SleepResponse)
+async def get_sleep(range: str = Query("365d"), user: dict = Depends(get_current_user)):
+    days = _parse_range(range)
+    start_date, end_date = _date_range_bounds(days)
+    start_dt = f"{start_date}T00:00:00+00:00"
+    end_dt = f"{end_date}T23:59:59+00:00"
+    db = get_db()
+
+    session_rows = db.table("sessions").select(
+        "source_id,title,start_time,end_time,duration_minutes"
+    ).eq("user_id", user["id"]).eq("session_type", "sleep").gte("start_time", start_dt).lte("start_time", end_dt).order("start_time").execute().data or []
+
+    daily_rows = db.table("daily_metrics").select(
+        "metric_date,sleep_minutes_total"
+    ).eq("user_id", user["id"]).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    sessions = [
+        {
+            "id": r["source_id"],
+            "title": r["title"],
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "duration_minutes": r["duration_minutes"],
+            "duration_hours": round((r["duration_minutes"] or 0) / 60, 2),
+        }
+        for r in session_rows
+    ]
+
+    daily_duration = [
+        DailyMetricPoint(date=r["metric_date"], value=r.get("sleep_minutes_total"))
+        for r in daily_rows
+    ]
+
+    return SleepResponse(range_days=days, sessions=sessions, daily_duration=daily_duration)
 
 
 @router.get("/weight", response_model=WeightResponse)
 async def get_weight(range: str = Query("365d"), user: dict = Depends(get_current_user)):
-    """Get weight data."""
-    return WeightResponse(
-        range_days=_parse_range(range),
-        data=[],
-        rolling_7d=[]
-    )
+    days = _parse_range(range)
+    start_date, end_date = _date_range_bounds(days)
+    db = get_db()
+
+    rows = db.table("daily_metrics").select(
+        "metric_date,weight_latest,weight_7d_avg"
+    ).eq("user_id", user["id"]).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    data = [DailyMetricPoint(date=r["metric_date"], value=r.get("weight_latest")) for r in rows]
+    rolling_7d = [DailyMetricPoint(date=r["metric_date"], value=r.get("weight_7d_avg")) for r in rows]
+
+    return WeightResponse(range_days=days, data=data, rolling_7d=rolling_7d)
 
 
 @router.get("/correlations", response_model=CorrelationsResponse)
 async def get_correlations(range: str = Query("90d"), user: dict = Depends(get_current_user)):
-    """Get correlations between health metrics."""
+    days = _parse_range(range)
+    # Fetch one extra day to enable next-day pair calculations
+    start_date, end_date = _date_range_bounds(days + 1)
+    db = get_db()
+
+    rows = db.table("daily_metrics").select(
+        "metric_date,steps_total,sleep_minutes_total,resting_heart_rate_avg,weight_latest"
+    ).eq("user_id", user["id"]).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    by_date = {r["metric_date"]: r for r in rows}
+    dates = sorted(by_date.keys())
+
+    sleep_vs_steps = []
+    sleep_vs_rhr = []
+    steps_vs_weight = []
+
+    for i, date in enumerate(dates[:-1]):
+        next_date = dates[i + 1]
+        today = by_date[date]
+        tomorrow = by_date[next_date]
+
+        sleep = today.get("sleep_minutes_total")
+        next_steps = tomorrow.get("steps_total")
+        next_rhr = tomorrow.get("resting_heart_rate_avg")
+        weight = today.get("weight_latest")
+        steps = today.get("steps_total")
+
+        if sleep is not None and next_steps is not None:
+            sleep_vs_steps.append({"date": date, "sleep_hours": round(sleep / 60, 2), "next_day_steps": next_steps})
+        if sleep is not None and next_rhr is not None:
+            sleep_vs_rhr.append({"date": date, "sleep_hours": round(sleep / 60, 2), "next_day_rhr": next_rhr})
+        if steps is not None and weight is not None:
+            steps_vs_weight.append({"date": date, "steps": steps, "weight_kg": weight})
+
     return CorrelationsResponse(
-        range_days=_parse_range(range),
-        sleep_vs_next_day_steps=[],
-        sleep_vs_next_day_rhr=[],
+        range_days=days,
+        sleep_vs_next_day_steps=sleep_vs_steps,
+        sleep_vs_next_day_rhr=sleep_vs_rhr,
         workout_vs_next_day_rhr=[],
-        steps_vs_weight_30d=[]
+        steps_vs_weight_30d=steps_vs_weight,
     )

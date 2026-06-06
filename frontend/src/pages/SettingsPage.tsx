@@ -1,11 +1,60 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import api from '../lib/api'
+import { useNavigate, Link } from 'react-router-dom'
+import api, { deleteHealthData, deleteAccount } from '../lib/api'
 import { keys } from '../lib/queryKeys'
 import { LoadingState } from '../components/shared/LoadingState'
 
+type ConfirmDialog = 'data' | 'account' | null
+
 export function SettingsPage() {
   const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>(null)
+  const [confirmInput, setConfirmInput] = useState('')
+  const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null)
+
+  const showToast = (message: string, error = false) => {
+    setToast({ message, error })
+    setTimeout(() => setToast(null), 4000)
+  }
+
+  const deleteDataMutation = useMutation({
+    mutationFn: deleteHealthData,
+    onSuccess: (res) => {
+      const counts = Object.values(res.data.deleted as Record<string, number>).reduce((a, b) => a + b, 0)
+      showToast(`Health data deleted — ${counts} records removed`)
+      qc.invalidateQueries({ queryKey: keys.syncStatus })
+      qc.invalidateQueries({ queryKey: keys.syncHistory(20) })
+      setConfirmDialog(null)
+      setConfirmInput('')
+    },
+    onError: () => showToast('Failed to delete health data', true),
+  })
+
+  const deleteAccountMutation = useMutation({
+    mutationFn: deleteAccount,
+    onSuccess: () => {
+      showToast('Account deleted — redirecting…')
+      setTimeout(() => navigate('/connect'), 1500)
+    },
+    onError: () => showToast('Failed to delete account', true),
+  })
+
+  const handleDeleteData = () => {
+    if (confirmInput.toLowerCase() !== 'delete') return
+    deleteDataMutation.mutate()
+  }
+
+  const handleDeleteAccount = () => {
+    if (confirmInput.toLowerCase() !== 'delete account') return
+    deleteAccountMutation.mutate()
+  }
+
+  const closeDialog = () => {
+    setConfirmDialog(null)
+    setConfirmInput('')
+  }
 
   const { data: status, isLoading: statusLoading } = useQuery({
     queryKey: keys.syncStatus,
@@ -101,6 +150,111 @@ export function SettingsPage() {
           </div>
         )}
       </div>
+      {/* Data & account management */}
+      <div className="bg-gray-900 rounded-xl border border-red-900/40 p-6">
+        <h2 className="font-semibold text-white mb-1">Data & Account</h2>
+        <p className="text-sm text-gray-500 mb-6">Irreversible actions — please read carefully before proceeding.</p>
+        <div className="space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-white">Delete health data</p>
+              <p className="text-xs text-gray-500 mt-0.5">Removes all synced records (steps, heart rate, sleep, workouts, weight). Your account and Google connection remain active.</p>
+            </div>
+            <button
+              onClick={() => { setConfirmDialog('data'); setConfirmInput('') }}
+              className="shrink-0 px-4 py-2 bg-red-900/50 hover:bg-red-800/60 border border-red-700/50 text-red-300 text-sm font-medium rounded-lg transition-colors"
+            >
+              Delete data
+            </button>
+          </div>
+          <div className="border-t border-gray-800" />
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-white">Delete account</p>
+              <p className="text-xs text-gray-500 mt-0.5">Permanently deletes your account, OAuth connection, and all health data. You will be logged out immediately.</p>
+            </div>
+            <button
+              onClick={() => { setConfirmDialog('account'); setConfirmInput('') }}
+              className="shrink-0 px-4 py-2 bg-red-700/60 hover:bg-red-600/70 border border-red-600/60 text-red-200 text-sm font-medium rounded-lg transition-colors"
+            >
+              Delete account
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Confirm dialogs */}
+      {confirmDialog && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 max-w-md w-full shadow-2xl">
+            {confirmDialog === 'data' ? (
+              <>
+                <h3 className="text-lg font-semibold text-white mb-2">Delete all health data?</h3>
+                <p className="text-sm text-gray-400 mb-4">
+                  This will permanently remove all synced health records. Your account and Google OAuth connection will remain active. <span className="text-red-400">This cannot be undone.</span>
+                </p>
+                <p className="text-xs text-gray-500 mb-2">Type <span className="font-mono text-gray-300">delete</span> to confirm</p>
+                <input
+                  type="text"
+                  value={confirmInput}
+                  onChange={(e) => setConfirmInput(e.target.value)}
+                  placeholder="delete"
+                  className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 mb-4 focus:outline-none focus:border-red-600"
+                />
+                <div className="flex gap-3 justify-end">
+                  <button onClick={closeDialog} className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors">Cancel</button>
+                  <button
+                    onClick={handleDeleteData}
+                    disabled={confirmInput.toLowerCase() !== 'delete' || deleteDataMutation.isPending}
+                    className="px-4 py-2 bg-red-700 hover:bg-red-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
+                  >
+                    {deleteDataMutation.isPending ? 'Deleting…' : 'Delete all data'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="text-lg font-semibold text-white mb-2">Delete entire account?</h3>
+                <p className="text-sm text-gray-400 mb-4">
+                  This will permanently delete your account, OAuth connection, and all health data. You will be logged out immediately. <span className="text-red-400">This cannot be undone.</span>
+                </p>
+                <p className="text-xs text-gray-500 mb-2">Type <span className="font-mono text-gray-300">delete account</span> to confirm</p>
+                <input
+                  type="text"
+                  value={confirmInput}
+                  onChange={(e) => setConfirmInput(e.target.value)}
+                  placeholder="delete account"
+                  className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 mb-4 focus:outline-none focus:border-red-600"
+                />
+                <div className="flex gap-3 justify-end">
+                  <button onClick={closeDialog} className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors">Cancel</button>
+                  <button
+                    onClick={handleDeleteAccount}
+                    disabled={confirmInput.toLowerCase() !== 'delete account' || deleteAccountMutation.isPending}
+                    className="px-4 py-2 bg-red-700 hover:bg-red-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
+                  >
+                    {deleteAccountMutation.isPending ? 'Deleting…' : 'Delete account forever'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Footer Links */}
+      <div className="border-t border-gray-800 pt-8 mt-8">
+        <Link to="/privacy" className="text-xs text-gray-500 hover:text-gray-400 transition-colors">
+          Privacy Policy
+        </Link>
+      </div>
+
+      {/* Toast */}
+      {toast && (
+        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg text-sm font-medium shadow-lg z-50 ${toast.error ? 'bg-red-800 text-red-100' : 'bg-gray-800 text-white'}`}>
+          {toast.message}
+        </div>
+      )}
     </div>
   )
 }

@@ -6,7 +6,7 @@ from fastapi.responses import RedirectResponse
 from app.config import get_settings
 from app.api.deps import get_db, get_current_user
 from app.services.encryption import encrypt, decrypt
-from app.schemas.auth import AuthStatusResponse
+from app.schemas.auth import AuthStatusResponse, DeleteDataResponse, DeleteAccountResponse
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -267,6 +267,59 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
 
     response = Response(
         content='{"status": "disconnected"}',
+        media_type="application/json"
+    )
+    response.delete_cookie("health_session")
+    return response
+
+
+@router.delete("/data", response_model=DeleteDataResponse)
+async def delete_health_data(user: dict = Depends(get_current_user)):
+    """Delete all health data for the current user, preserving account and OAuth connection."""
+    db = get_db()
+    user_id = user["id"]
+    deleted = {}
+
+    # Order respects FK: samples → sessions, then independent tables
+    tables = [
+        "assistant_runs",
+        "samples",
+        "sessions",
+        "sync_runs",
+        "daily_metrics",
+        "raw_health_events",
+    ]
+    try:
+        for table in tables:
+            result = db.table(table).delete().eq("user_id", user_id).execute()
+            deleted[table] = len(result.data) if result.data else 0
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Deletion failed: {str(e)}")
+
+    return DeleteDataResponse(status="deleted", deleted=deleted)
+
+
+@router.delete("/account", response_model=DeleteAccountResponse)
+async def delete_account(request: Request, user: dict = Depends(get_current_user)):
+    """Delete the user account and all associated data, then clear session."""
+    db = get_db()
+    user_id = user["id"]
+
+    try:
+        db.table("users").delete().eq("id", user_id).execute()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Account deletion failed: {str(e)}")
+
+    # Best-effort session cleanup (user row cascade already dropped app_sessions)
+    session_token = request.cookies.get("health_session")
+    if session_token:
+        try:
+            db.table("app_sessions").delete().eq("session_token", session_token).execute()
+        except Exception:
+            pass
+
+    response = Response(
+        content='{"status": "deleted"}',
         media_type="application/json"
     )
     response.delete_cookie("health_session")

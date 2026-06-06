@@ -16,4 +16,14 @@ api.interceptors.response.use(
   }
 )
 
+export const deleteHealthData = () => api.delete('/auth/data')
+export const deleteAccount = () => api.delete('/auth/account')
+
+export type ExportMetric = 'steps' | 'heart' | 'sleep' | 'workouts' | 'weight'
+export type ExportFormat = 'json' | 'csv'
+
+export function exportMetricUrl(metric: ExportMetric, format: ExportFormat, range = '30d') {
+  return `/api/export/${metric}?format=${format}&range=${range}`
+}
+
 export default api

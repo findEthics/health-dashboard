@@ -1,0 +1,7 @@
+Mode: Trend Explainer
+User question: {user_message}
+Data range provided: {range_start} to {range_end}
+
+Answer the user's question using only the data provided. Cite specific numbers,
+dates, and changes. If the data doesn't support a clear answer, say so.
+Max 3 paragraphs.

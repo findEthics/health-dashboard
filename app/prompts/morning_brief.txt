@@ -1,0 +1,10 @@
+Mode: Morning Brief
+Today is {date}, {day_of_week}. User timezone: {timezone}.
+
+Using the context below, produce a morning brief with:
+- Last night's sleep (duration, timing, any anomaly)
+- Today's readiness based on resting heart rate vs 7-day average
+- Suggested effort level for today (recovery / moderate / higher effort)
+- One specific observation from the last 7 days
+
+Keep it to 4–6 sentences. Be direct and specific. Use exact numbers.

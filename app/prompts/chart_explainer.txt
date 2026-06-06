@@ -1,0 +1,10 @@
+Mode: Chart Explainer
+Chart type: {chart_type}
+Date range: {date_range_start} to {date_range_end}
+
+Describe:
+1. The overall trend (rising / falling / stable / variable)
+2. Any notable peaks, dips, or inflection points (with dates)
+3. One possible contributing factor from the broader context (if available)
+
+Keep it to 3–5 sentences. Be specific about dates and values.

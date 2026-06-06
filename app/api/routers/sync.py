@@ -1,5 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, verify_sync_secret
 from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -60,3 +60,14 @@ async def sync_history(
     ).eq("user_id", user_id).order("started_at", desc=True).limit(limit).execute()
 
     return {"runs": result.data or [], "count": len(result.data or [])}
+
+
+@router.post("/reconcile")
+async def trigger_reconcile(
+    background_tasks: BackgroundTasks,
+    _: bool = Depends(verify_sync_secret),
+):
+    """Nightly reconcile sweep — re-fetches the last 30 days for all active users.
+    Called by pg_cron; requires X-Sync-Secret header."""
+    background_tasks.add_task(SyncService.run_reconcile_all_users)
+    return {"status": "started", "message": "Nightly reconcile sweep triggered"}

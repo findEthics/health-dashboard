@@ -1,18 +1,98 @@
+import { useOverviewData } from '../hooks/useOverviewData'
+import { KPICard } from '../components/cards/KPICard'
+import { ChartContainer } from '../components/shared/ChartContainer'
+
 export function OverviewPage() {
-  return (
-    <div>
-      <h1 className="text-2xl font-bold text-white mb-6">Overview</h1>
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        {['Steps', 'Workouts', 'Sleep', 'Heart Rate', 'Weight'].map((m) => (
-          <div key={m} className="bg-gray-900 rounded-xl p-4 border border-gray-800">
-            <p className="text-xs text-gray-500 uppercase tracking-wide">{m}</p>
-            <p className="text-2xl font-bold text-white mt-1">—</p>
-          </div>
-        ))}
+  const { data, isLoading, error } = useOverviewData()
+
+  const getTrendSteps = () => {
+    if (!data?.steps_7d_avg || !data?.steps_30d_avg) return undefined
+    const diff = data.steps_7d_avg - data.steps_30d_avg
+    const percentDiff = Math.abs(diff) / data.steps_30d_avg
+    if (percentDiff < 0.05) return 'flat'
+    return diff > 0 ? 'up' : 'down'
+  }
+
+  const getTrendSleep = () => {
+    if (!data?.sleep_7d_avg_hours) return undefined
+    if (data.sleep_7d_avg_hours >= 7) return 'up'
+    if (data.sleep_7d_avg_hours < 6) return 'down'
+    return 'flat'
+  }
+
+  const getTrendWeight = () => {
+    if (data?.weight_change_30d === null || data?.weight_change_30d === undefined) return undefined
+    return data.weight_change_30d > 0 ? 'up' : data.weight_change_30d < 0 ? 'down' : 'flat'
+  }
+
+  const formatWeightTrendValue = () => {
+    if (data?.weight_change_30d === null || data?.weight_change_30d === undefined) return undefined
+    const sign = data.weight_change_30d > 0 ? '+' : ''
+    return `${sign}${data.weight_change_30d.toFixed(1)} kg`
+  }
+
+  const content = (
+    <div className="p-6 space-y-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+        <KPICard
+          label="Steps"
+          value={data?.steps_7d_avg ? Math.round(data.steps_7d_avg) : null}
+          unit="steps/day"
+          subtitle="7d avg"
+          trend={getTrendSteps()}
+        />
+        <KPICard
+          label="Workouts"
+          value={data?.workouts_count ?? null}
+          unit="sessions"
+          subtitle={data?.range_days ? `${data.range_days}d period` : undefined}
+        />
+        <KPICard
+          label="Sleep"
+          value={data?.sleep_7d_avg_hours ? parseFloat(data.sleep_7d_avg_hours.toFixed(1)) : null}
+          unit="hrs"
+          subtitle="7d avg"
+          trend={getTrendSleep()}
+        />
+        <KPICard
+          label="Resting HR"
+          value={data?.resting_hr_latest ? Math.round(data.resting_hr_latest) : null}
+          unit="bpm"
+          subtitle="latest"
+        />
+        <KPICard
+          label="Weight"
+          value={data?.weight_latest ? parseFloat(data.weight_latest.toFixed(1)) : null}
+          unit="kg"
+          trendValue={formatWeightTrendValue()}
+          trend={getTrendWeight()}
+        />
       </div>
-      <p className="mt-8 text-gray-500 text-sm">
-        Full analytics charts will appear in Phase 3. Connect your account and complete a sync to start.
-      </p>
+
+      {data?.anomalies && data.anomalies.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">Anomalies</h3>
+          <div className="space-y-2">
+            {(data.anomalies as Array<{ metric: string; date: string; value: number; z_score: number }>).map((anomaly, idx) => (
+              <div
+                key={idx}
+                className="bg-amber-950 border border-amber-900 rounded-lg p-3 text-sm text-amber-100"
+              >
+                <p>
+                  {anomaly.metric} on {anomaly.date} — {anomaly.value.toFixed(2)} (z-score:{' '}
+                  {anomaly.z_score.toFixed(1)})
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
+  )
+
+  return (
+    <ChartContainer isLoading={isLoading} error={error} isEmpty={!data || Object.keys(data).length === 0}>
+      {content}
+    </ChartContainer>
   )
 }

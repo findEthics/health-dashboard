@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AppShell } from './components/layout/AppShell'
 import { ConnectPage } from './pages/ConnectPage'
+import { PrivacyPage } from './pages/PrivacyPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { StepsPage } from './pages/StepsPage'
 import { WorkoutsPage } from './pages/WorkoutsPage'
@@ -20,6 +21,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/connect" element={<ConnectPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/dashboard" element={<AppShell />}>
             <Route index element={<OverviewPage />} />
             <Route path="steps" element={<StepsPage />} />

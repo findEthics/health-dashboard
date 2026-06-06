@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     app_name: str = "Health Dashboard"
     debug: bool = False
     frontend_url: str = ""  # Set to http://localhost:5173 in dev
+    alert_webhook_url: str = ""
+    alert_webhook_timeout: int = 5
 
     model_config = SettingsConfigDict(
         env_file=".env",

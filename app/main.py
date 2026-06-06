@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from app.api.routers import auth, sync, data, assistant
+from app.api.routers import auth, sync, data, assistant, export
 from app.config import get_settings
 
 
@@ -39,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(sync.router)
     app.include_router(data.router)
     app.include_router(assistant.router)
+    app.include_router(export.router)
 
     # Serve frontend static files
     static_dir = os.path.join(os.path.dirname(__file__), "..", "static")
