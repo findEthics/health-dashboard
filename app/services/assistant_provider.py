@@ -3,8 +3,8 @@ import httpx
 from typing import TypedDict, Protocol, runtime_checkable
 from app.config import get_settings
 
-HF_MODEL_ID = "Qwen/Qwen3-4B-Thinking-2507"
-HF_FALLBACK_MODEL_ID = "microsoft/Phi-4-mini-reasoning"
+HF_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
+HF_FALLBACK_MODEL_ID = "Qwen/Qwen3-4B"
 HF_API_BASE = "https://api-inference.huggingface.co/models"
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
