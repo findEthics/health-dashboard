@@ -1,6 +1,7 @@
 import { useOverviewData } from '../hooks/useOverviewData'
 import { KPICard } from '../components/cards/KPICard'
 import { ChartContainer } from '../components/shared/ChartContainer'
+import { AssistantSection } from '../components/sections/AssistantSection'
 
 export function OverviewPage() {
   const { data, isLoading, error } = useOverviewData()
@@ -87,6 +88,8 @@ export function OverviewPage() {
           </div>
         </div>
       )}
+
+      <AssistantSection />
     </div>
   )
 

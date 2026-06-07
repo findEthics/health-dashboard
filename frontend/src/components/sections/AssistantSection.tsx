@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { useMorningBrief, useWeeklyPlan, useChat, type AssistantResponse } from '../hooks/useAssistant'
+import { useMorningBrief, useWeeklyPlan, useChat, type AssistantResponse } from '../../hooks/useAssistant'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -61,7 +61,7 @@ function splitBasedOn(text: string): [string, string] {
   return [text.slice(0, idx).trim(), text.slice(idx).trim()]
 }
 
-export function AssistantPage() {
+export function AssistantSection() {
   const morningBrief = useMorningBrief()
   const weeklyPlan = useWeeklyPlan()
   const chat = useChat()
@@ -99,10 +99,9 @@ export function AssistantPage() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto">
-      <h1 className="text-2xl font-bold text-white">AI Health Assistant</h1>
+    <div className="space-y-6">
+      <h2 className="text-xl font-bold text-white">AI Health Assistant</h2>
 
-      {/* Quick action cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <AssistantCard
           title="Morning Brief"
@@ -124,7 +123,6 @@ export function AssistantPage() {
         />
       </div>
 
-      {/* Chat */}
       <div className="bg-gray-800 rounded-xl flex flex-col" style={{ height: '480px' }}>
         <div className="px-5 py-3 border-b border-gray-700">
           <h3 className="text-white font-semibold">Chat</h3>

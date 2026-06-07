@@ -9,7 +9,6 @@ import { WorkoutsPage } from './pages/WorkoutsPage'
 import { SleepPage } from './pages/SleepPage'
 import { HeartPage } from './pages/HeartPage'
 import { WeightPage } from './pages/WeightPage'
-import { AssistantPage } from './pages/AssistantPage'
 import { SettingsPage } from './pages/SettingsPage'
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
@@ -29,7 +28,6 @@ export default function App() {
             <Route path="sleep" element={<SleepPage />} />
             <Route path="heart" element={<HeartPage />} />
             <Route path="weight" element={<WeightPage />} />
-            <Route path="assistant" element={<AssistantPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
         </Routes>
