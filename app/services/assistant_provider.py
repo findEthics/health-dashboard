@@ -1,11 +1,9 @@
 import re
-import httpx
 from typing import TypedDict, Protocol, runtime_checkable
 from app.config import get_settings
 
 HF_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 HF_FALLBACK_MODEL_ID = "Qwen/Qwen3-4B"
-HF_API_BASE = "https://api-inference.huggingface.co/models"
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
@@ -42,6 +40,9 @@ class HuggingFaceProvider:
         max_tokens: int = 800,
     ) -> AssistantResponse:
         import json
+        import asyncio
+        from huggingface_hub import InferenceClient
+
         context_str = json.dumps(context, default=str)
         full_user_message = f"Health data context:\n{context_str}\n\nUser question: {user_message}"
 
@@ -50,33 +51,22 @@ class HuggingFaceProvider:
             {"role": "user", "content": full_user_message},
         ]
 
-        payload = {
-            "model": self.model_id,
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "stream": False,
-        }
+        client = InferenceClient(model=self.model_id, token=self.api_token)
 
-        headers = {"Authorization": f"Bearer {self.api_token}"}
-        url = "https://api-inference.huggingface.co/v1/chat/completions"
+        try:
+            response = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: client.chat_completion(messages=messages, max_tokens=max_tokens),
+            )
+        except Exception as e:
+            if self.model_id != HF_FALLBACK_MODEL_ID:
+                fallback = HuggingFaceProvider(model_id=HF_FALLBACK_MODEL_ID)
+                return await fallback.generate(system_prompt, user_message, context, max_tokens)
+            raise RuntimeError(f"HF inference error: {e}") from e
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            try:
-                resp = await client.post(url, json=payload, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
-            except httpx.HTTPStatusError as e:
-                # Try fallback model
-                if self.model_id != HF_FALLBACK_MODEL_ID:
-                    fallback = HuggingFaceProvider(model_id=HF_FALLBACK_MODEL_ID)
-                    return await fallback.generate(system_prompt, user_message, context, max_tokens)
-                raise RuntimeError(f"HF API error: {e.response.status_code}") from e
+        raw_output = response.choices[0].message.content
+        tokens_used = getattr(response.usage, "total_tokens", 0) if response.usage else 0
 
-        raw_output = data["choices"][0]["message"]["content"]
-        usage = data.get("usage", {})
-        tokens_used = usage.get("total_tokens", 0)
-
-        # Extract and strip thinking trace
         think_match = _THINK_RE.search(raw_output)
         thinking_trace = think_match.group(0) if think_match else ""
         clean_output = _THINK_RE.sub("", raw_output).strip()
