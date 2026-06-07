@@ -9,6 +9,8 @@ interface UIStore {
   setIntradayDate: (date: string | null) => void
   sidebarCollapsed: boolean
   toggleSidebar: () => void
+  sidebarOpen: boolean
+  toggleSidebarMobile: () => void
 }
 
 export const useUIStore = create<UIStore>((set) => ({
@@ -18,4 +20,6 @@ export const useUIStore = create<UIStore>((set) => ({
   setIntradayDate: (date) => set({ intradayDate: date }),
   sidebarCollapsed: false,
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  sidebarOpen: false,
+  toggleSidebarMobile: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
 }))

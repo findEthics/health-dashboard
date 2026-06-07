@@ -123,7 +123,7 @@ export function AssistantSection() {
         />
       </div>
 
-      <div className="bg-gray-800 rounded-xl flex flex-col" style={{ height: '480px' }}>
+      <div className="bg-gray-800 rounded-xl flex flex-col h-[300px] md:h-[480px]">
         <div className="px-5 py-3 border-b border-gray-700">
           <h3 className="text-white font-semibold">Chat</h3>
           <p className="text-gray-400 text-xs mt-0.5">Ask questions about your health data</p>

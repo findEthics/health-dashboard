@@ -5,7 +5,7 @@ import api from '../../lib/api'
 const RANGES = ['7d', '30d', '90d', '180d', '365d', 'all'] as const
 
 export function TopBar() {
-  const { dateRange, setDateRange } = useUIStore()
+  const { dateRange, setDateRange, toggleSidebarMobile } = useUIStore()
   const { data: sync } = useSyncStatus()
 
   const handleDisconnect = async () => {
@@ -24,13 +24,20 @@ export function TopBar() {
   })()
 
   return (
-    <header className="h-14 flex items-center justify-between px-6 bg-gray-900 border-b border-gray-800 sticky top-0 z-10">
-      <div className="flex items-center gap-2">
+    <header className="h-14 flex items-center justify-between px-3 md:px-6 bg-gray-900 border-b border-gray-800 sticky top-0 z-10 gap-2">
+      <button
+        className="md:hidden text-gray-400 hover:text-white transition-colors p-1"
+        onClick={toggleSidebarMobile}
+        aria-label="Open menu"
+      >
+        ☰
+      </button>
+      <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide flex-1">
         {RANGES.map((r) => (
           <button
             key={r}
             onClick={() => setDateRange(r)}
-            className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+            className={`shrink-0 px-3 py-1 rounded text-sm font-medium transition-colors ${
               dateRange === r
                 ? 'bg-brand-500 text-white'
                 : 'text-gray-400 hover:text-gray-100'
@@ -40,8 +47,8 @@ export function TopBar() {
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-4">
-        <span className="text-xs text-gray-500">{syncLabel}</span>
+      <div className="flex items-center gap-4 shrink-0">
+        <span className="hidden sm:inline text-xs text-gray-500">{syncLabel}</span>
         <button
           onClick={handleDisconnect}
           className="text-xs text-red-400 hover:text-red-300"

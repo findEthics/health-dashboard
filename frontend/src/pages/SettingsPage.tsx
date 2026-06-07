@@ -82,7 +82,7 @@ export function SettingsPage() {
   }[s] ?? 'text-gray-400')
 
   return (
-    <div className="max-w-3xl space-y-8">
+    <div className="max-w-3xl mx-auto space-y-8">
       <h1 className="text-2xl font-bold text-white">Settings & Sync</h1>
 
       {/* Sync status card */}
@@ -122,27 +122,27 @@ export function SettingsPage() {
         <h2 className="font-semibold text-white mb-1">Data & Account</h2>
         <p className="text-sm text-gray-500 mb-6">Irreversible actions — please read carefully before proceeding.</p>
         <div className="space-y-4">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <div>
               <p className="text-sm font-medium text-white">Delete health data</p>
               <p className="text-xs text-gray-500 mt-0.5">Removes all synced records (steps, heart rate, sleep, workouts, weight). Your account and Google connection remain active.</p>
             </div>
             <button
               onClick={() => { setConfirmDialog('data'); setConfirmInput('') }}
-              className="shrink-0 px-4 py-2 bg-red-900/50 hover:bg-red-800/60 border border-red-700/50 text-red-300 text-sm font-medium rounded-lg transition-colors"
+              className="w-full sm:w-auto shrink-0 px-4 py-2 bg-red-900/50 hover:bg-red-800/60 border border-red-700/50 text-red-300 text-sm font-medium rounded-lg transition-colors"
             >
               Delete data
             </button>
           </div>
           <div className="border-t border-gray-800" />
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <div>
               <p className="text-sm font-medium text-white">Delete account</p>
               <p className="text-xs text-gray-500 mt-0.5">Permanently deletes your account, OAuth connection, and all health data. You will be logged out immediately.</p>
             </div>
             <button
               onClick={() => { setConfirmDialog('account'); setConfirmInput('') }}
-              className="shrink-0 px-4 py-2 bg-red-700/60 hover:bg-red-600/70 border border-red-600/60 text-red-200 text-sm font-medium rounded-lg transition-colors"
+              className="w-full sm:w-auto shrink-0 px-4 py-2 bg-red-700/60 hover:bg-red-600/70 border border-red-600/60 text-red-200 text-sm font-medium rounded-lg transition-colors"
             >
               Delete account
             </button>
