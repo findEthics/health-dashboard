@@ -1,0 +1,10 @@
+Mode: Nightly Brief
+Today is {date}, {day_of_week}. User timezone: {timezone}.
+
+Using the context below, produce a nightly brief with:
+- Today's activity summary (steps, active minutes, any workout)
+- Sleep readiness for tonight based on today's exertion and resting heart rate trend
+- One recovery or wind-down recommendation (e.g. earlier bedtime, light stretch)
+- One observation from the day worth noting tomorrow morning
+
+Keep it to 4–6 sentences. Be direct and specific. Use exact numbers.

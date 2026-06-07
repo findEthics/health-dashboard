@@ -150,6 +150,31 @@ async def morning_brief(user: dict = Depends(get_current_user), db=Depends(get_d
     )
 
 
+@router.post("/nightly-brief", response_model=AssistantResponse)
+async def nightly_brief(user: dict = Depends(get_current_user), db=Depends(get_db)):
+    """Get nightly health brief for today."""
+    import calendar
+
+    today = date.today()
+    system_base = _load_prompt("system_base.txt")
+    brief_template = _load_prompt("nightly_brief.txt")
+    system_prompt = system_base + "\n\n" + brief_template.format(
+        date=today.isoformat(),
+        day_of_week=calendar.day_name[today.weekday()],
+        timezone="UTC",
+    )
+
+    return await _run_assistant(
+        user_id=user["id"],
+        run_type="nightly_brief",
+        mode="nightly_brief",
+        system_prompt=system_prompt,
+        user_message="Generate my nightly brief.",
+        params={},
+        db=db,
+    )
+
+
 @router.post("/weekly-plan", response_model=AssistantResponse)
 async def weekly_plan(user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get weekly health plan and coaching insights."""

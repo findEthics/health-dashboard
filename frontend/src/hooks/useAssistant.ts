@@ -27,6 +27,15 @@ export function useWeeklyPlan() {
   })
 }
 
+export function useNightlyBrief() {
+  return useMutation<AssistantResponse, Error>({
+    mutationFn: async () => {
+      const res = await api.post('/assistant/nightly-brief')
+      return res.data
+    },
+  })
+}
+
 export function useChat() {
   return useMutation<AssistantResponse, Error, { message: string; context_range_days?: number }>({
     mutationFn: async ({ message, context_range_days = 30 }) => {

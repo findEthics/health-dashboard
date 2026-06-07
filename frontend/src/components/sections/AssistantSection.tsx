@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { useMorningBrief, useWeeklyPlan, useChat, type AssistantResponse } from '../../hooks/useAssistant'
+import { useMorningBrief, useNightlyBrief, useChat, type AssistantResponse } from '../../hooks/useAssistant'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -63,7 +63,7 @@ function splitBasedOn(text: string): [string, string] {
 
 export function AssistantSection() {
   const morningBrief = useMorningBrief()
-  const weeklyPlan = useWeeklyPlan()
+  const nightlyBrief = useNightlyBrief()
   const chat = useChat()
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -113,13 +113,13 @@ export function AssistantSection() {
           error={morningBrief.error}
         />
         <AssistantCard
-          title="Weekly Plan"
-          description="Strengths, gaps, and actionable goals based on the last 14 days."
-          buttonLabel="Get Weekly Plan"
-          onTrigger={() => weeklyPlan.mutate()}
-          isPending={weeklyPlan.isPending}
-          result={weeklyPlan.data}
-          error={weeklyPlan.error}
+          title="Nightly Brief"
+          description="Today's activity summary, sleep readiness, and a wind-down recommendation."
+          buttonLabel="Get Nightly Brief"
+          onTrigger={() => nightlyBrief.mutate()}
+          isPending={nightlyBrief.isPending}
+          result={nightlyBrief.data}
+          error={nightlyBrief.error}
         />
       </div>
 
