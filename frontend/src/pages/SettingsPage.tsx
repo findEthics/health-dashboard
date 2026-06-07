@@ -92,7 +92,7 @@ export function SettingsPage() {
           <dl className="grid grid-cols-2 gap-4 text-sm">
             <div>
               <dt className="text-gray-500">Last successful sync</dt>
-              <dd className="text-white">{fmt(status?.last_successful_sync)}</dd>
+              <dd className="text-white">{fmt(status?.last_run?.status === 'completed' ? status.last_run.completed_at : null)}</dd>
             </div>
             <div>
               <dt className="text-gray-500">Next scheduled sync</dt>

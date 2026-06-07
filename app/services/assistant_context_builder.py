@@ -33,8 +33,8 @@ async def build_context(user_id: str, mode: str, params: dict, db: Client) -> di
 def _get_summary(db: Client, user_id: str, days: int) -> dict:
     since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     result = db.table("daily_metrics").select(
-        "date,steps_total,sleep_duration_minutes,resting_heart_rate,weight_kg"
-    ).eq("user_id", user_id).gte("date", since).order("date").execute()
+        "metric_date,steps_total,sleep_minutes_total,resting_heart_rate_avg,weight_latest"
+    ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
     rows = result.data or []
 
     def _stats(vals):
@@ -45,9 +45,9 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
         return {"avg": round(avg, 1), "min": min(vals), "max": max(vals), "count": len(vals)}
 
     steps = _stats([r.get("steps_total") for r in rows])
-    sleep = _stats([r.get("sleep_duration_minutes", 0) / 60 for r in rows if r.get("sleep_duration_minutes")])
-    hr = _stats([r.get("resting_heart_rate") for r in rows])
-    weights = [r.get("weight_kg") for r in rows if r.get("weight_kg")]
+    sleep = _stats([r.get("sleep_minutes_total", 0) / 60 for r in rows if r.get("sleep_minutes_total")])
+    hr = _stats([r.get("resting_heart_rate_avg") for r in rows])
+    weights = [r.get("weight_latest") for r in rows if r.get("weight_latest")]
 
     return {
         "days": days,
@@ -60,33 +60,31 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
 
 def _get_last_sleep(db: Client, user_id: str) -> dict | None:
     result = db.table("daily_metrics").select(
-        "date,sleep_duration_minutes,sleep_start,sleep_end"
-    ).eq("user_id", user_id).order("date", desc=True).limit(1).execute()
+        "metric_date,sleep_minutes_total"
+    ).eq("user_id", user_id).order("metric_date", desc=True).limit(1).execute()
     rows = result.data or []
     if not rows:
         return None
     r = rows[0]
     return {
-        "date": r.get("date"),
-        "duration_hours": round(r.get("sleep_duration_minutes", 0) / 60, 2) if r.get("sleep_duration_minutes") else None,
-        "start": r.get("sleep_start"),
-        "end": r.get("sleep_end"),
+        "date": r.get("metric_date"),
+        "duration_hours": round(r.get("sleep_minutes_total", 0) / 60, 2) if r.get("sleep_minutes_total") else None,
     }
 
 
 def _get_today(db: Client, user_id: str) -> dict:
     today = datetime.now(timezone.utc).date().isoformat()
     result = db.table("daily_metrics").select(
-        "steps_total,resting_heart_rate,weight_kg"
-    ).eq("user_id", user_id).eq("date", today).maybe_single().execute()
+        "steps_total,resting_heart_rate_avg,weight_latest"
+    ).eq("user_id", user_id).eq("metric_date", today).maybe_single().execute()
     return result.data or {}
 
 
 def _get_streaks(db: Client, user_id: str) -> dict:
     since = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
     result = db.table("daily_metrics").select(
-        "date,steps_total"
-    ).eq("user_id", user_id).gte("date", since).order("date").execute()
+        "metric_date,steps_total"
+    ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
     rows = result.data or []
     step_goal = 8000
     streak = 0
@@ -101,35 +99,35 @@ def _get_streaks(db: Client, user_id: str) -> dict:
 def _get_anomalies(db: Client, user_id: str) -> list:
     since = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
     result = db.table("daily_metrics").select(
-        "date,steps_total,resting_heart_rate,sleep_duration_minutes"
-    ).eq("user_id", user_id).gte("date", since).order("date").execute()
+        "metric_date,steps_total,resting_heart_rate_avg,sleep_minutes_total"
+    ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
     rows = result.data or []
 
     anomalies = []
     steps_vals = [r["steps_total"] for r in rows if r.get("steps_total")]
-    hr_vals = [r["resting_heart_rate"] for r in rows if r.get("resting_heart_rate")]
+    hr_vals = [r["resting_heart_rate_avg"] for r in rows if r.get("resting_heart_rate_avg")]
 
     if steps_vals:
         avg_steps = sum(steps_vals) / len(steps_vals)
         for r in rows:
             s = r.get("steps_total")
             if s and s < avg_steps * 0.5:
-                anomalies.append({"date": r["date"], "type": "low_steps", "value": s, "avg": round(avg_steps)})
+                anomalies.append({"date": r["metric_date"], "type": "low_steps", "value": s, "avg": round(avg_steps)})
 
     if hr_vals:
         avg_hr = sum(hr_vals) / len(hr_vals)
         for r in rows:
-            hr = r.get("resting_heart_rate")
+            hr = r.get("resting_heart_rate_avg")
             if hr and hr > avg_hr * 1.15:
-                anomalies.append({"date": r["date"], "type": "elevated_hr", "value": hr, "avg": round(avg_hr, 1)})
+                anomalies.append({"date": r["metric_date"], "type": "elevated_hr", "value": hr, "avg": round(avg_hr, 1)})
 
     return anomalies[:5]
 
 
 def _get_range_summary(db: Client, user_id: str, start: str, end: str) -> dict:
     result = db.table("daily_metrics").select(
-        "date,steps_total,sleep_duration_minutes,resting_heart_rate,weight_kg"
-    ).eq("user_id", user_id).gte("date", start).lte("date", end).order("date").execute()
+        "metric_date,steps_total,sleep_minutes_total,resting_heart_rate_avg,weight_latest"
+    ).eq("user_id", user_id).gte("metric_date", start).lte("metric_date", end).order("metric_date").execute()
     rows = result.data or []
 
     def _stats(vals):
@@ -141,6 +139,6 @@ def _get_range_summary(db: Client, user_id: str, start: str, end: str) -> dict:
     return {
         "range": {"start": start, "end": end},
         "steps": _stats([r.get("steps_total") for r in rows]),
-        "sleep_hours": _stats([r.get("sleep_duration_minutes", 0) / 60 for r in rows if r.get("sleep_duration_minutes")]),
-        "resting_hr": _stats([r.get("resting_heart_rate") for r in rows]),
+        "sleep_hours": _stats([r.get("sleep_minutes_total", 0) / 60 for r in rows if r.get("sleep_minutes_total")]),
+        "resting_hr": _stats([r.get("resting_heart_rate_avg") for r in rows]),
     }
