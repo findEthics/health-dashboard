@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from datetime import datetime, timezone, date, timedelta
 import uuid
 import json
@@ -56,12 +57,15 @@ async def _run_assistant(
     context = await build_context(user_id, mode, params, db)
     provider = get_provider()
 
-    result = await provider.generate(
-        system_prompt=system_prompt,
-        user_message=user_message,
-        context=context,
-        max_tokens=800,
-    )
+    try:
+        result = await provider.generate(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            context=context,
+            max_tokens=800,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI provider error: {exc}") from exc
 
     output_check = check_output(result["output"])
     final_output = result["output"] if output_check.allowed else output_check.safe_replacement
