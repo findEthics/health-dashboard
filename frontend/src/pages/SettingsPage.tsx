@@ -25,7 +25,7 @@ export function SettingsPage() {
       const counts = Object.values(res.data.deleted as Record<string, number>).reduce((a, b) => a + b, 0)
       showToast(`Health data deleted — ${counts} records removed`)
       qc.invalidateQueries({ queryKey: keys.syncStatus })
-      qc.invalidateQueries({ queryKey: keys.syncHistory(20) })
+      qc.invalidateQueries({ queryKey: keys.syncHistory(5) })
       setConfirmDialog(null)
       setConfirmInput('')
     },
@@ -62,8 +62,8 @@ export function SettingsPage() {
   })
 
   const { data: history, isLoading: historyLoading } = useQuery({
-    queryKey: keys.syncHistory(20),
-    queryFn: async () => (await api.get('/sync/history?limit=20')).data,
+    queryKey: keys.syncHistory(5),
+    queryFn: async () => (await api.get('/sync/history?limit=5')).data,
   })
 
   const syncMutation = useMutation({
@@ -117,39 +117,6 @@ export function SettingsPage() {
         </button>
       </div>
 
-      {/* Sync history */}
-      <div className="bg-gray-900 rounded-xl border border-gray-800 p-6">
-        <h2 className="font-semibold text-white mb-4">Sync History</h2>
-        {historyLoading ? <LoadingState /> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-gray-500 border-b border-gray-800">
-                  <th className="pb-2">Type</th>
-                  <th className="pb-2">Status</th>
-                  <th className="pb-2">Started</th>
-                  <th className="pb-2">Records</th>
-                  <th className="pb-2">Error</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history?.runs?.map((r: any) => (
-                  <tr key={r.id} className="border-b border-gray-800/50 hover:bg-gray-800/30">
-                    <td className="py-2 text-gray-300">{r.sync_type}</td>
-                    <td className={`py-2 ${statusColor(r.status)}`}>{r.status}</td>
-                    <td className="py-2 text-gray-400">{fmt(r.started_at)}</td>
-                    <td className="py-2 text-gray-400">{r.records_processed}</td>
-                    <td className="py-2 text-red-400 text-xs truncate max-w-xs">{r.error_message ?? '—'}</td>
-                  </tr>
-                ))}
-                {!history?.runs?.length && (
-                  <tr><td colSpan={5} className="py-4 text-center text-gray-600">No sync history yet</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
       {/* Data & account management */}
       <div className="bg-gray-900 rounded-xl border border-red-900/40 p-6">
         <h2 className="font-semibold text-white mb-1">Data & Account</h2>
@@ -181,6 +148,40 @@ export function SettingsPage() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Sync history */}
+      <div className="bg-gray-900 rounded-xl border border-gray-800 p-6">
+        <h2 className="font-semibold text-white mb-4">Sync History</h2>
+        {historyLoading ? <LoadingState /> : (
+          <div className="overflow-x-auto overflow-y-auto max-h-52">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-gray-900">
+                <tr className="text-left text-gray-500 border-b border-gray-800">
+                  <th className="pb-2">Type</th>
+                  <th className="pb-2">Status</th>
+                  <th className="pb-2">Started</th>
+                  <th className="pb-2">Records</th>
+                  <th className="pb-2">Error</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history?.runs?.map((r: any) => (
+                  <tr key={r.id} className="border-b border-gray-800/50 hover:bg-gray-800/30">
+                    <td className="py-2 text-gray-300">{r.sync_type}</td>
+                    <td className={`py-2 ${statusColor(r.status)}`}>{r.status}</td>
+                    <td className="py-2 text-gray-400">{fmt(r.started_at)}</td>
+                    <td className="py-2 text-gray-400">{r.records_processed}</td>
+                    <td className="py-2 text-red-400 text-xs truncate max-w-xs">{r.error_message ?? '—'}</td>
+                  </tr>
+                ))}
+                {!history?.runs?.length && (
+                  <tr><td colSpan={5} className="py-4 text-center text-gray-600">No sync history yet</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Confirm dialogs */}
