@@ -15,6 +15,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage app lifecycle events."""
+    # On startup, any sync_run left in 'running' state means the server was killed
+    # mid-sync. Mark them failed so they don't permanently block future cron runs.
+    try:
+        from app.api.deps import get_db
+        from datetime import datetime, timezone
+        db = get_db()
+        now = datetime.now(timezone.utc).isoformat()
+        db.table("sync_runs").update({
+            "status": "failed",
+            "completed_at": now,
+            "error_message": "Marked failed - stuck running state, server likely restarted mid-run",
+        }).eq("status", "running").execute()
+    except Exception as e:
+        logger.warning("Startup stuck-run cleanup failed: %s", e)
     yield
 
 

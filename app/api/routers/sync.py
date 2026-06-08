@@ -1,8 +1,11 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from datetime import datetime, timezone, timedelta
 from app.api.deps import get_db, get_current_user, verify_sync_secret
 from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
+
+SYNC_TIMEOUT_MINUTES = 10
 
 
 @router.post("/run")
@@ -18,10 +21,22 @@ async def trigger_sync(
     if not conn or not conn.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active Google Health connection")
 
-    # Check if a sync is already running
-    running = db.table("sync_runs").select("id").eq("user_id", user_id).eq("status", "running").maybe_single().execute()
+    # Check if a sync is already running. If it has been running longer than
+    # SYNC_TIMEOUT_MINUTES it is assumed dead (server restarted mid-run) and
+    # is marked failed so this run can proceed.
+    running = db.table("sync_runs").select("id,started_at").eq("user_id", user_id).eq("status", "running").maybe_single().execute()
     if running and running.data:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A sync is already in progress")
+        started_at = datetime.fromisoformat(running.data["started_at"].replace("Z", "+00:00"))
+        age = datetime.now(timezone.utc) - started_at
+        if age < timedelta(minutes=SYNC_TIMEOUT_MINUTES):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A sync is already in progress")
+        # Stale lock — clear it and proceed
+        now = datetime.now(timezone.utc).isoformat()
+        db.table("sync_runs").update({
+            "status": "failed",
+            "completed_at": now,
+            "error_message": f"Marked failed - stuck running state, server likely restarted mid-run",
+        }).eq("id", running.data["id"]).execute()
 
     background_tasks.add_task(SyncService.run_incremental, user_id)
     return {"status": "started", "message": "Incremental sync triggered"}
