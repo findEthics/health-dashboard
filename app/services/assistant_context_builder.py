@@ -10,7 +10,7 @@ async def build_context(user_id: str, mode: str, params: dict, db: Client) -> di
         "windows": {},
     }
 
-    if mode in ("morning_brief", "chat_reply"):
+    if mode in ("morning_brief", "chat_reply", "nightly_brief"):
         context["windows"]["7d"] = _get_summary(db, user_id, 7)
         context["windows"]["30d"] = _get_summary(db, user_id, 30)
         context["windows"]["last_night"] = _get_last_sleep(db, user_id)

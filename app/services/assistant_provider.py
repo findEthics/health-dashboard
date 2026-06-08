@@ -98,6 +98,13 @@ class MockProvider:
                 "Over the last 7 days your average steps were 8,200 — up 5% vs the prior week. "
                 "Based on: sleep 2026-06-05, HR 7-day avg, steps 7-day avg."
             ),
+            "nightly_brief": (
+                "Today you logged 9,100 steps — above your 7-day average of 8,200. "
+                "Your resting heart rate was 57 bpm. "
+                "Sleep readiness looks good: aim for 7–8 hours tonight. "
+                "Wind-down tip: avoid screens 30 min before bed. "
+                "Based on: today's steps, HR, 7-day avg."
+            ),
             "weekly_coach": (
                 "**Strengths:** Steps consistently above 8k (avg 8,200). Sleep duration stable at 7.2h avg. "
                 "**Gaps:** Workout frequency dropped to 3 sessions vs target 4. Resting HR slightly elevated mid-week. "
