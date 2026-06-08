@@ -69,11 +69,16 @@ async def debug_steps_raw(user: dict = Depends(get_current_user)):
     """Debug: return raw Google Health API response for steps rollUp."""
     db = get_db()
     user_id = user["id"]
-    conn = db.table("oauth_connections").select("encrypted_access_token").eq("user_id", user_id).eq("provider", "google_health").eq("status", "active").maybe_single().execute()
+    conn = db.table("oauth_connections").select("access_token_encrypted, access_token_expires_at, refresh_token_encrypted").eq("user_id", user_id).eq("provider", "google_health").eq("status", "active").maybe_single().execute()
     if not conn or not conn.data:
         raise HTTPException(status_code=400, detail="No active Google Health connection")
     from app.services.encryption import decrypt
-    access_token = decrypt(conn.data["encrypted_access_token"])
+    from datetime import datetime, timezone
+    expires_at = conn.data.get("access_token_expires_at")
+    if expires_at and datetime.fromisoformat(expires_at) < datetime.now(timezone.utc):
+        access_token = await GoogleHealthClient.refresh_access_token(conn.data["refresh_token_encrypted"])
+    else:
+        access_token = decrypt(conn.data["access_token_encrypted"])
     url = "https://health.googleapis.com/v4/users/me/dataTypes/steps/dataPoints:rollUp"
     body = {
         "range": {"startTime": _to_rfc3339("2026-06-01"), "endTime": _to_rfc3339(_next_date("2026-06-07"))},
