@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import type { EChartsOption } from 'echarts'
 import { useSleepData } from '../hooks/useSleepData'
-import { LineChart } from '../components/charts/LineChart'
 import { BarChart } from '../components/charts/BarChart'
 import { chartWithGridDefaults } from '../components/charts/chartDefaults'
 import { ChartContainer } from '../components/shared/ChartContainer'
@@ -9,90 +8,6 @@ import { ExportButton } from '../components/shared/ExportButton'
 
 export function SleepPage() {
   const { data, isLoading, error } = useSleepData()
-
-  // Compute 7-day rolling average
-  const rollingAverage = useMemo(() => {
-    if (!data?.daily_duration) return []
-    return data.daily_duration.map((_, i) => {
-      const start = Math.max(0, i - 6)
-      const window = data.daily_duration.slice(start, i + 1).filter((d) => d.value !== null)
-      if (window.length === 0) return null
-      const sum = window.reduce((acc, d) => acc + (d.value || 0), 0)
-      return sum / window.length / 60 // Convert to hours
-    })
-  }, [data?.daily_duration])
-
-  // Section 1: Sleep Duration Line Chart option
-  const sleepDurationOption: EChartsOption = useMemo(() => {
-    if (!data?.daily_duration) return {}
-    const dates = data.daily_duration.map((d) => d.date)
-    const rawValues = data.daily_duration.map((d) => (d.value !== null ? d.value / 60 : null))
-
-    return {
-      ...chartWithGridDefaults,
-      xAxis: {
-        ...chartWithGridDefaults.xAxis,
-        type: 'category',
-        data: dates,
-      },
-      yAxis: {
-        ...chartWithGridDefaults.yAxis,
-        type: 'value',
-        axisLabel: {
-          formatter: '{value} hrs',
-        },
-      },
-      tooltip: {
-        ...chartWithGridDefaults.tooltip,
-        trigger: 'axis',
-      },
-      series: [
-        {
-          name: 'Nightly Duration',
-          data: rawValues,
-          type: 'line',
-          smooth: true,
-          stroke: true,
-          lineStyle: {
-            color: '#14b8a6', // teal
-            width: 2,
-          },
-          itemStyle: {
-            color: '#14b8a6',
-            borderRadius: 2,
-          },
-          symbol: 'circle',
-          symbolSize: 4,
-        },
-        {
-          name: '7d Average',
-          data: rollingAverage,
-          type: 'line',
-          smooth: true,
-          lineStyle: {
-            color: '#f59e0b', // amber
-            type: 'dashed',
-            width: 2,
-          },
-          symbol: 'none',
-        },
-      ],
-      markLine: {
-        symbol: 'none',
-        lineStyle: {
-          color: '#9ca3af', // gray-400
-          type: 'dashed',
-          width: 1,
-        },
-        label: {
-          position: 'end',
-          formatter: '7 hr goal',
-          color: '#9ca3af',
-        },
-        data: [{ yAxis: 7 }],
-      },
-    }
-  }, [data?.daily_duration, rollingAverage])
 
   // Section 2a: Weekday vs Weekend Average bar chart option
   const weekdayAvgOption: EChartsOption = useMemo(() => {
@@ -247,12 +162,6 @@ export function SleepPage() {
             <p className="text-gray-400 text-sm mb-1">Goal Nights (≥7hr)</p>
             <p className="text-2xl font-semibold text-amber-400">{kpiStats.goalNights}</p>
           </div>
-        </div>
-
-        {/* Section 1: Sleep Duration Line Chart */}
-        <div>
-          <h2 className="text-xl font-semibold text-white mb-4">Sleep Duration Trend</h2>
-          <LineChart option={sleepDurationOption} style={{ height: 280 }} />
         </div>
 
         {/* Section 2: Weekday vs Weekend & Bedtime Scatter */}
