@@ -2,8 +2,8 @@ import re
 from typing import TypedDict, Protocol, runtime_checkable
 from app.config import get_settings
 
-HF_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
-HF_FALLBACK_MODEL_ID = "Qwen/Qwen3-4B"
+HF_MODEL_ID = "Qwen/Qwen3-8B"
+HF_FALLBACK_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
@@ -47,7 +47,7 @@ class HuggingFaceProvider:
         full_user_message = f"Health data context:\n{context_str}\n\nUser question: {user_message}"
 
         messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": system_prompt + "\n/think"},
             {"role": "user", "content": full_user_message},
         ]
 
