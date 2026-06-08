@@ -37,7 +37,7 @@ export function OverviewPage() {
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 md:gap-4">
         <KPICard
           label="Steps"
-          value={data?.steps_7d_avg ? Math.round(data.steps_7d_avg) : null}
+          value={data?.steps_7d_avg != null ? Math.round(data.steps_7d_avg) : null}
           unit="steps/day"
           subtitle="7d avg"
           trend={getTrendSteps()}

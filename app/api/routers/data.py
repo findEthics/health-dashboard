@@ -44,12 +44,12 @@ async def get_overview(range: str = Query("30d"), user: dict = Depends(get_curre
     ).eq("user_id", user_id).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
 
     steps_total = sum(r.get("steps_total") or 0 for r in rows)
-    steps_7d = next((r["steps_7d_avg"] for r in reversed(rows) if r.get("steps_7d_avg")), 0.0)
+    steps_7d = next((float(r["steps_7d_avg"]) for r in reversed(rows) if r.get("steps_7d_avg")), 0.0)
     steps_30d = round(steps_total / days, 1) if days else 0.0
     workouts_count = sum(r.get("workout_count") or 0 for r in rows)
     workout_minutes = [r.get("workout_minutes_total") or 0 for r in rows if r.get("workout_count")]
     workout_min_avg = round(sum(workout_minutes) / len(workout_minutes), 1) if workout_minutes else 0.0
-    sleep_7d = next((r["sleep_7d_avg"] for r in reversed(rows) if r.get("sleep_7d_avg")), 0.0)
+    sleep_7d = next((float(r["sleep_7d_avg"]) for r in reversed(rows) if r.get("sleep_7d_avg")), 0.0)
     rhr_latest = next((r["resting_heart_rate_avg"] for r in reversed(rows) if r.get("resting_heart_rate_avg")), None)
     rhr_7d_vals = [r["resting_heart_rate_avg"] for r in rows[-7:] if r.get("resting_heart_rate_avg")]
     rhr_7d_avg = round(sum(rhr_7d_vals) / len(rhr_7d_vals), 1) if rhr_7d_vals else None
