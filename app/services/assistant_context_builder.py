@@ -77,7 +77,7 @@ def _get_today(db: Client, user_id: str) -> dict:
     result = db.table("daily_metrics").select(
         "steps_total,resting_heart_rate_avg,weight_latest"
     ).eq("user_id", user_id).eq("metric_date", today).maybe_single().execute()
-    return result.data or {}
+    return (result.data if result is not None else None) or {}
 
 
 def _get_streaks(db: Client, user_id: str) -> dict:
