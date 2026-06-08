@@ -69,14 +69,17 @@ export function AssistantSection() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
+  const hasInteracted = useRef(false)
 
   useEffect(() => {
+    if (!hasInteracted.current) return
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, chat.isPending])
 
   const handleSend = () => {
     const trimmed = input.trim()
     if (!trimmed || chat.isPending) return
+    hasInteracted.current = true
     setMessages((prev) => [...prev, { role: 'user', content: trimmed }])
     setInput('')
     chat.mutate(
