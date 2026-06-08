@@ -16,10 +16,9 @@ GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 
 GOOGLE_SCOPES = [
-    "https://www.googleapis.com/auth/fitness.activity.read",
-    "https://www.googleapis.com/auth/fitness.sleep.read",
-    "https://www.googleapis.com/auth/fitness.heart_rate.read",
-    "https://www.googleapis.com/auth/fitness.body.read",
+    "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
     "openid",
     "email",
     "profile",
@@ -39,7 +38,8 @@ async def google_oauth_start(request: Request):
         state,
         httponly=True,
         samesite="lax",
-        max_age=600
+        secure=settings.secure_cookies,
+        max_age=600,
     )
     return response
 
@@ -208,7 +208,7 @@ async def google_oauth_callback(
         session_token,
         httponly=True,
         samesite="strict",
-        secure=False,  # Set True in production (HTTPS)
+        secure=settings.secure_cookies,
         max_age=settings.session_expire_days * 86400,
         path="/",
     )

@@ -99,7 +99,7 @@ async def test_reconcile_completes_for_active_user():
     )
     with (
         patch("app.services.sync_service.get_db", return_value=db),
-        patch("app.services.sync_service.GoogleFitnessClient.refresh_access_token", new_callable=AsyncMock, return_value="new-token"),
+        patch("app.services.sync_service.GoogleHealthClient.refresh_access_token", new_callable=AsyncMock, return_value="new-token"),
         patch("app.services.sync_service.SyncService._fetch_and_store_steps", new_callable=AsyncMock, return_value=5),
         patch("app.services.sync_service.SyncService._fetch_and_store_heart_rate_daily", new_callable=AsyncMock, return_value=3),
         patch("app.services.sync_service.SyncService._fetch_and_store_heart_rate_intraday", new_callable=AsyncMock, return_value=10),
@@ -139,7 +139,7 @@ async def test_reconcile_records_failure_and_continues():
 
     with (
         patch("app.services.sync_service.get_db", return_value=db),
-        patch("app.services.sync_service.GoogleFitnessClient.refresh_access_token", side_effect=flaky_refresh),
+        patch("app.services.sync_service.GoogleHealthClient.refresh_access_token", side_effect=flaky_refresh),
         patch("app.services.sync_service.SyncService._fetch_and_store_steps", new_callable=AsyncMock, return_value=2),
         patch("app.services.sync_service.SyncService._fetch_and_store_heart_rate_daily", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._fetch_and_store_heart_rate_intraday", new_callable=AsyncMock, return_value=0),
@@ -167,7 +167,7 @@ async def test_reconcile_multiple_users_all_succeed():
 
     with (
         patch("app.services.sync_service.get_db", return_value=db),
-        patch("app.services.sync_service.GoogleFitnessClient.refresh_access_token", new_callable=AsyncMock, return_value="tok"),
+        patch("app.services.sync_service.GoogleHealthClient.refresh_access_token", new_callable=AsyncMock, return_value="tok"),
         patch("app.services.sync_service.SyncService._fetch_and_store_steps", new_callable=AsyncMock, return_value=1),
         patch("app.services.sync_service.SyncService._fetch_and_store_heart_rate_daily", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._fetch_and_store_heart_rate_intraday", new_callable=AsyncMock, return_value=0),

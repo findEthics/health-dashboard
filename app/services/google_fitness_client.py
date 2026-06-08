@@ -3,27 +3,79 @@ import hashlib
 import logging
 import random
 import httpx
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Coroutine, List
 from app.services.exceptions import TokenRefreshError
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = "https://www.googleapis.com/fitness/v1/users/me"
+BASE_URL = "https://health.googleapis.com/v4/users/me"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
-# HTTP status codes that are worth retrying (transient server-side issues)
 _RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 _MAX_RETRIES = 3
-_BASE_DELAY = 1.0  # seconds
+_BASE_DELAY = 1.0
+
+ACTIVITY_TYPE_NAMES = {
+    0: "In Vehicle", 1: "Biking", 2: "On Foot", 3: "Still", 4: "Unknown",
+    5: "Tilting", 7: "Walking", 8: "Running", 9: "Aerobics", 10: "Badminton",
+    11: "Baseball", 12: "Basketball", 13: "Biathlon", 14: "Handbiking",
+    15: "Mountain Biking", 16: "Road Biking", 17: "Spinning", 18: "Stationary Biking",
+    19: "Utility Biking", 20: "Boxing", 21: "Calisthenics", 22: "Circuit Training",
+    23: "Cricket", 24: "Dancing", 25: "Elliptical", 26: "Fencing",
+    27: "Football (American)", 28: "Football (Australian)", 29: "Football (Soccer)",
+    30: "Frisbee", 31: "Gardening", 32: "Golf", 33: "Gymnastics", 34: "Handball",
+    35: "Hiking", 36: "Hockey", 37: "Horseback Riding", 38: "Housework",
+    39: "Jumping Rope", 40: "Kayaking", 41: "Kettlebell Training", 42: "Kickboxing",
+    43: "Kitesurfing", 44: "Martial Arts", 45: "Meditation", 46: "Mixed Martial Arts",
+    47: "P90X", 48: "Paragliding", 49: "Pilates", 50: "Polo", 51: "Racquetball",
+    52: "Rock Climbing", 53: "Rowing", 54: "Rowing Machine", 55: "Rugby",
+    56: "Jogging", 57: "Running on Treadmill", 58: "Sailing", 59: "Scuba Diving",
+    60: "Skateboarding", 61: "Skating", 62: "Cross Skating", 63: "Indoor Skating",
+    64: "Inline Skating", 65: "Skiing", 66: "Cross-country Skiing",
+    67: "Downhill Skiing", 68: "Kite Skiing", 69: "Roller Skiing", 70: "Sledding",
+    71: "Stair Climbing", 73: "Snowboarding", 74: "Snowmobile", 75: "Snowshoeing",
+    76: "Squash", 77: "Stair Climbing Machine", 78: "Stand-up Paddleboarding",
+    79: "Strength Training", 80: "Surfing", 81: "Swimming", 82: "Swimming (Pool)",
+    83: "Swimming (Open Water)", 84: "Table Tennis", 85: "Team Sports",
+    86: "Tennis", 87: "Treadmill", 88: "Volleyball", 89: "Volleyball (Beach)",
+    90: "Volleyball (Indoor)", 91: "Wakeboarding", 92: "Walking (Fitness)",
+    93: "Nording Walking", 94: "Treadmill Walking", 95: "Water Polo",
+    96: "Weightlifting", 97: "Wheelchair", 98: "Windsurfing", 99: "Yoga",
+    100: "Zumba", 108: "Diving", 109: "Ergometer", 110: "Ice Skating",
+    111: "Indoor Cycling", 112: "Indoor Running", 113: "Indoor Rowing",
+    114: "Stair Climbing", 115: "Stand-up Paddle Boarding", 116: "Strength Training",
+}
+
+
+def _to_rfc3339(date_str: str) -> str:
+    """Convert YYYY-MM-DD to RFC3339 UTC midnight string."""
+    return f"{date_str}T00:00:00Z"
+
+
+def _next_date(date_str: str) -> str:
+    """Return the next day as YYYY-MM-DD."""
+    d = datetime.strptime(date_str, "%Y-%m-%d").date()
+    return (d + timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def _rfc3339_to_date(ts) -> str:
+    """Extract YYYY-MM-DD from an RFC3339 timestamp or a structured time object."""
+    if isinstance(ts, dict):
+        ts = ts.get("physicalTime") or ts.get("civilTime", {}).get("date", "") or ""
+        if isinstance(ts, dict):
+            return f"{ts.get('year', 0):04d}-{ts.get('month', 0):02d}-{ts.get('day', 0):02d}"
+    return str(ts)[:10]
+
+
+def _to_rfc3339_str(ts) -> str:
+    """Extract a plain RFC3339 string from a timestamp field (str or structured object)."""
+    if isinstance(ts, dict):
+        return ts.get("physicalTime") or ""
+    return str(ts) if ts else ""
 
 
 async def _with_retry(fn: Callable[[], Coroutine[Any, Any, httpx.Response]]) -> httpx.Response:
-    """
-    Call fn() up to _MAX_RETRIES+1 times with exponential backoff + jitter.
-    Retries on transient HTTP errors (_RETRYABLE_STATUSES) and network errors.
-    Raises immediately on 401/403/404 and other non-retryable status codes.
-    """
     last_exc: Exception | None = None
     for attempt in range(_MAX_RETRIES + 1):
         try:
@@ -31,9 +83,8 @@ async def _with_retry(fn: Callable[[], Coroutine[Any, Any, httpx.Response]]) -> 
             if resp.status_code not in _RETRYABLE_STATUSES:
                 resp.raise_for_status()
                 return resp
-            # Retryable status — fall through to backoff unless last attempt
             if attempt == _MAX_RETRIES:
-                resp.raise_for_status()  # raises HTTPStatusError
+                resp.raise_for_status()
             last_exc = httpx.HTTPStatusError(
                 f"HTTP {resp.status_code}",
                 request=resp.request,
@@ -51,105 +102,295 @@ async def _with_retry(fn: Callable[[], Coroutine[Any, Any, httpx.Response]]) -> 
         )
         await asyncio.sleep(delay)
 
-    raise last_exc  # unreachable, but satisfies type checker
+    raise last_exc  # type: ignore[misc]
 
 
-class GoogleFitnessClient:
+class GoogleHealthClient:
     def __init__(self, access_token: str):
         self.access_token = access_token
         self._headers = {"Authorization": f"Bearer {access_token}"}
 
-    async def get_steps_daily(self, start_ms: int, end_ms: int) -> List[dict]:
-        """Fetch daily step aggregates. Returns list of {date: str, steps: int}."""
-        url = f"{BASE_URL}/dataset:aggregate"
-        body = {
-            "aggregateBy": [{"dataTypeName": "com.google.step_count.delta"}],
-            "bucketByTime": {"durationMillis": 86400000},
-            "startTimeMillis": start_ms,
-            "endTimeMillis": end_ms,
-        }
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
-            data = resp.json()
+    # ------------------------------------------------------------------
+    # Steps
+    # ------------------------------------------------------------------
 
+    async def get_steps_daily(self, start_date: str, end_date: str) -> List[dict]:
+        url = f"{BASE_URL}/dataTypes/steps/dataPoints:rollUp"
+        body = {
+            "range": {
+                "startTime": _to_rfc3339(start_date),
+                "endTime": _to_rfc3339(_next_date(end_date)),
+            },
+            "windowSize": "86400s",
+        }
         results = []
-        for bucket in data.get("bucket", []):
-            start_ms_bucket = int(bucket["startTimeMillis"])
-            dt = datetime.fromtimestamp(start_ms_bucket / 1000, tz=timezone.utc)
-            date_str = dt.strftime("%Y-%m-%d")
-            steps = 0
-            for ds in bucket.get("dataset", []):
-                for point in ds.get("point", []):
-                    for val in point.get("value", []):
-                        steps += val.get("intVal", 0)
-            results.append({"date": date_str, "steps": steps})
+        page_token: str | None = None
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                if page_token:
+                    body["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("rollupDataPoints", []):
+                    date_str = _rfc3339_to_date(pt.get("startTime", ""))
+                    steps_obj = pt.get("steps", {})
+                    # API returns countSum (string), not count
+                    steps = int(steps_obj.get("countSum") or steps_obj.get("count") or 0)
+                    results.append({"date": date_str, "steps": steps})
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
         return results
 
     async def get_steps_intraday(self, date_str: str) -> List[dict]:
-        """Fetch intraday step data for a given date (YYYY-MM-DD)."""
-        dt = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        start_ns = int(dt.timestamp() * 1e9)
-        end_ns = start_ns + 86400 * int(1e9) - 1
-        url = f"{BASE_URL}/dataSources/derived:com.google.step_count.delta:com.google.android.gms:estimated_steps/datasets/{start_ns}-{end_ns}"
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.get(url, headers=self._headers))
-            return resp.json().get("point", [])
-
-    async def get_heart_rate_daily(self, start_ms: int, end_ms: int) -> List[dict]:
-        url = f"{BASE_URL}/dataset:aggregate"
-        body = {
-            "aggregateBy": [{"dataTypeName": "com.google.heart_rate.bpm"}],
-            "bucketByTime": {"durationMillis": 86400000},
-            "startTimeMillis": start_ms,
-            "endTimeMillis": end_ms,
+        url = f"{BASE_URL}/dataTypes/steps/dataPoints"
+        next_day = _next_date(date_str)
+        params = {
+            "filter": (
+                f'steps.interval.civil_start_time >= "{date_str}" '
+                f'AND steps.interval.civil_start_time < "{next_day}"'
+            )
         }
+        results = []
+        page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
-            return resp.json().get("bucket", [])
+            while True:
+                if page_token:
+                    params["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
+                data = resp.json()
+                results.extend(data.get("dataPoints", []))
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        return results
+
+    # ------------------------------------------------------------------
+    # Heart rate
+    # ------------------------------------------------------------------
+
+    async def get_heart_rate_daily(self, start_date: str, end_date: str) -> List[dict]:
+        rollup_url = f"{BASE_URL}/dataTypes/heart-rate/dataPoints:rollUp"
+        rollup_body = {
+            "range": {
+                "startTime": _to_rfc3339(start_date),
+                "endTime": _to_rfc3339(_next_date(end_date)),
+            },
+            "windowSize": "86400s",
+        }
+        resting_url = f"{BASE_URL}/dataTypes/daily-resting-heart-rate/dataPoints"
+
+        rollup_by_date: dict[str, dict] = {}
+        resting_by_date: dict[str, float] = {}
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Fetch rollup (avg, max) via POST
+            page_token: str | None = None
+            while True:
+                if page_token:
+                    rollup_body["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.post(rollup_url, json=rollup_body, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("rollupDataPoints", []):
+                    d = _rfc3339_to_date(pt.get("startTime", ""))
+                    hr = pt.get("heartRate", {})
+                    rollup_by_date[d] = {
+                        "hr_avg": float(hr.get("beatsPerMinuteAvg", 0) or 0),
+                        "hr_max": float(hr.get("beatsPerMinuteMax", 0) or 0),
+                    }
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+
+            # Fetch resting HR — no filter supported; list all and filter client-side
+            # Response shape: {"dailyRestingHeartRate": {"date": {"year":2026,"month":6,"day":7}, "beatsPerMinute": "62"}}
+            try:
+                page_token = None
+                while True:
+                    params: dict = {}
+                    if page_token:
+                        params["pageToken"] = page_token
+                    resp = await _with_retry(lambda: client.get(resting_url, params=params, headers=self._headers))
+                    data = resp.json()
+                    for pt in data.get("dataPoints", []):
+                        rhr = pt.get("dailyRestingHeartRate", {})
+                        date_obj = rhr.get("date", {})
+                        if not date_obj:
+                            continue
+                        d = f"{date_obj.get('year', 0):04d}-{date_obj.get('month', 0):02d}-{date_obj.get('day', 0):02d}"
+                        if d < start_date or d > end_date:
+                            continue
+                        bpm = float(rhr.get("beatsPerMinute", 0) or 0)
+                        if d:
+                            resting_by_date[d] = bpm
+                    page_token = data.get("nextPageToken")
+                    if not page_token:
+                        break
+            except Exception:
+                pass  # resting HR unavailable; rollup avg/max still returned
+
+        all_dates = sorted(set(rollup_by_date) | set(resting_by_date))
+        return [
+            {
+                "date": d,
+                "hr_avg": rollup_by_date.get(d, {}).get("hr_avg", 0.0),
+                "hr_max": rollup_by_date.get(d, {}).get("hr_max", 0.0),
+                "hr_resting": resting_by_date.get(d, 0.0),
+            }
+            for d in all_dates
+        ]
 
     async def get_heart_rate_intraday(self, date_str: str) -> List[dict]:
-        dt = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        start_ns = int(dt.timestamp() * 1e9)
-        end_ns = start_ns + 86400 * int(1e9) - 1
-        url = f"{BASE_URL}/dataSources/derived:com.google.heart_rate.bpm:com.google.android.gms:merge_heart_rate_bpm/datasets/{start_ns}-{end_ns}"
+        # HR intraday doesn't support filter or startTime/endTime params — list all, filter client-side
+        # Response shape: {"heartRate": {"sampleTime": {"physicalTime": "2026-06-07T10:08:20Z", ...}}}
+        url = f"{BASE_URL}/dataTypes/heart-rate/dataPoints"
+        next_day = _next_date(date_str)
+        results = []
+        page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.get(url, headers=self._headers))
-            return resp.json().get("point", [])
+            while True:
+                params: dict = {}
+                if page_token:
+                    params["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("dataPoints", []):
+                    ts = pt.get("heartRate", {}).get("sampleTime", {})
+                    physical_time = ts.get("physicalTime", "") if isinstance(ts, dict) else str(ts)
+                    pt_date = physical_time[:10]
+                    if pt_date == date_str:
+                        results.append(pt)
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        return results
 
-    async def get_sleep_sessions(self, start_ms: int, end_ms: int) -> List[dict]:
-        start_iso = datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc).isoformat()
-        end_iso = datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc).isoformat()
-        url = f"{BASE_URL}/sessions"
-        params = {"startTime": start_iso, "endTime": end_iso, "activityType": 72}
+    # ------------------------------------------------------------------
+    # Sleep
+    # ------------------------------------------------------------------
+
+    async def get_sleep_sessions(self, start_date: str, end_date: str) -> List[dict]:
+        # Sleep doesn't support filter params — list all, filter client-side by interval.startTime date
+        # Response shape: sleep.interval.startTime (RFC3339 str), sleep.summary.minutesAsleep (str)
+        url = f"{BASE_URL}/dataTypes/sleep/dataPoints"
+        next_day = _next_date(end_date)
+        results = []
+        page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
-            return resp.json().get("session", [])
+            while True:
+                params: dict = {}
+                if page_token:
+                    params["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("dataPoints", []):
+                    sleep = pt.get("sleep", {})
+                    interval = sleep.get("interval", {})
+                    start_time = interval.get("startTime", "")
+                    pt_date = start_time[:10]
+                    if pt_date < start_date or pt_date >= next_day:
+                        continue
+                    end_time = interval.get("endTime", "")
+                    summary = sleep.get("summary", {})
+                    minutes = float(summary.get("minutesAsleep", 0) or 0)
+                    results.append({
+                        "id": pt.get("name", ""),
+                        "startTime": start_time,
+                        "endTime": end_time,
+                        "duration_minutes": minutes,
+                        "name": "Sleep",
+                    })
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        return results
 
-    async def get_workout_sessions(self, start_ms: int, end_ms: int) -> List[dict]:
-        start_iso = datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc).isoformat()
-        end_iso = datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc).isoformat()
-        url = f"{BASE_URL}/sessions"
-        params = {"startTime": start_iso, "endTime": end_iso}
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
-            sessions = resp.json().get("session", [])
-        return [s for s in sessions if s.get("activityType") != 72]
+    # ------------------------------------------------------------------
+    # Workouts
+    # ------------------------------------------------------------------
 
-    async def get_weight(self, start_ms: int, end_ms: int) -> List[dict]:
-        url = f"{BASE_URL}/dataset:aggregate"
-        body = {
-            "aggregateBy": [{"dataTypeName": "com.google.weight"}],
-            "bucketByTime": {"durationMillis": 86400000},
-            "startTimeMillis": start_ms,
-            "endTimeMillis": end_ms,
+    async def get_workout_sessions(self, start_date: str, end_date: str) -> List[dict]:
+        url = f"{BASE_URL}/dataTypes/exercise/dataPoints"
+        params = {
+            "filter": f'exercise.interval.civil_start_time >= "{start_date}"'
         }
+        results = []
+        page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
-            return resp.json().get("bucket", [])
+            while True:
+                if page_token:
+                    params["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("dataPoints", []):
+                    exercise = pt.get("exercise", {})
+                    interval = exercise.get("interval", {})
+                    metrics = exercise.get("metricsSummary", {})
+                    exercise_type_raw = exercise.get("exerciseType", 4)
+                    # API returns exerciseType as string (e.g., "WALKING", "RUNNING", "HIIT") or int
+                    try:
+                        activity_type = int(exercise_type_raw)
+                        activity_name = ACTIVITY_TYPE_NAMES.get(activity_type, f"Activity {activity_type}")
+                    except (ValueError, TypeError):
+                        activity_type = exercise_type_raw
+                        activity_name = exercise.get("displayName") or str(exercise_type_raw).title()
+                    active_duration = exercise.get("activeDuration", metrics.get("activeDuration", "0s"))
+                    duration_minutes = float(active_duration.rstrip("s")) / 60 if isinstance(active_duration, str) and active_duration.endswith("s") else 0.0
+                    results.append({
+                        "id": pt.get("name", ""),
+                        "activityType": activity_type,
+                        "name": activity_name,
+                        "startTime": _to_rfc3339_str(interval.get("startTime", "")),
+                        "endTime": _to_rfc3339_str(interval.get("endTime", "")),
+                        "duration_minutes": duration_minutes,
+                    })
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        return results
+
+    # ------------------------------------------------------------------
+    # Weight
+    # ------------------------------------------------------------------
+
+    async def get_weight(self, start_date: str, end_date: str) -> List[dict]:
+        # Weight list endpoint doesn't support startTime/endTime params; use rollUp instead
+        # Response shape: {"rollupDataPoints": [{"startTime": "...", "weight": {"weightGramsAvg": 71000}}]}
+        url = f"{BASE_URL}/dataTypes/weight/dataPoints:rollUp"
+        body = {
+            "range": {
+                "startTime": _to_rfc3339(start_date),
+                "endTime": _to_rfc3339(_next_date(end_date)),
+            },
+            "windowSize": "86400s",
+        }
+        results = []
+        page_token: str | None = None
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                if page_token:
+                    body["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("rollupDataPoints", []):
+                    date_str = _rfc3339_to_date(pt.get("startTime", ""))
+                    grams = float(pt.get("weight", {}).get("weightGramsAvg", 0) or 0)
+                    if date_str and grams:
+                        results.append({
+                            "date": date_str,
+                            "weight_kg": grams / 1000,
+                        })
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        return results
+
+    # ------------------------------------------------------------------
+    # Auth helpers
+    # ------------------------------------------------------------------
 
     @staticmethod
     async def refresh_access_token(encrypted_refresh_token: str) -> str:
-        """Decrypt refresh token, get new access token. Returns new access_token."""
         from app.services.encryption import decrypt
         from app.config import get_settings
         settings = get_settings()

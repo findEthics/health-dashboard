@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
 from app.services.exceptions import TokenRefreshError
-from app.services.google_fitness_client import GoogleFitnessClient
+from app.services.google_fitness_client import GoogleHealthClient
 
 
 class TestTokenRefreshError:
@@ -79,7 +79,7 @@ class TestRefreshAccessToken:
                     )
 
                     with pytest.raises(TokenRefreshError) as exc_info:
-                        await GoogleFitnessClient.refresh_access_token("fake_encrypted_token")
+                        await GoogleHealthClient.refresh_access_token("fake_encrypted_token")
 
                     assert exc_info.value.is_permanent is True
                     assert "invalid_grant" in exc_info.value.error_details
@@ -121,7 +121,7 @@ class TestRefreshAccessToken:
                     )
 
                     with pytest.raises(TokenRefreshError) as exc_info:
-                        await GoogleFitnessClient.refresh_access_token("fake_encrypted_token")
+                        await GoogleHealthClient.refresh_access_token("fake_encrypted_token")
 
                     assert exc_info.value.is_permanent is True
 
@@ -153,7 +153,7 @@ class TestRefreshAccessToken:
                     mock_client.post = AsyncMock(return_value=mock_response)
                     mock_client_class.return_value = mock_client
 
-                    result = await GoogleFitnessClient.refresh_access_token("fake_encrypted_token")
+                    result = await GoogleHealthClient.refresh_access_token("fake_encrypted_token")
 
                     assert result == "new_access_token_xyz"
                     mock_response.raise_for_status.assert_called_once()
@@ -181,7 +181,7 @@ class TestRefreshAccessToken:
                     mock_client.post = AsyncMock(return_value=mock_response)
                     mock_client_class.return_value = mock_client
 
-                    await GoogleFitnessClient.refresh_access_token("fake_encrypted_token")
+                    await GoogleHealthClient.refresh_access_token("fake_encrypted_token")
 
                     mock_decrypt.assert_called_once_with("fake_encrypted_token")
 
@@ -208,7 +208,7 @@ class TestRefreshAccessToken:
                     mock_client.post = AsyncMock(return_value=mock_response)
                     mock_client_class.return_value = mock_client
 
-                    await GoogleFitnessClient.refresh_access_token("fake_encrypted_token")
+                    await GoogleHealthClient.refresh_access_token("fake_encrypted_token")
 
                     # Verify POST was called with correct URL and data
                     mock_client.post.assert_called_once()

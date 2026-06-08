@@ -32,7 +32,8 @@ Env files: `.env` (local), `.env.docker` (Docker), HF Space secrets (prod).
 
 - **Sprint 1** — complete: OAuth, steps sync, dashboard shell, Docker, CI, live on HF
 - **Phase 2** — complete: heart rate, sleep, workouts, weight synced; all data API endpoints live; pg_cron migration ready (enable pg_cron + pg_net extensions in Supabase, then apply migration 011)
-- **Phase 3–5** — pending: analytics charts, AI assistant, hardening
+- **Phase 3** — complete: AI assistant inline on Overview (Morning Brief, Nightly Brief, Chat); mobile-responsive layout (sidebar drawer, scrollable TopBar, responsive grids/padding)
+- **Phase 4–5** — pending: analytics charts, hardening
 
 ## Key files
 
