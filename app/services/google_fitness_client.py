@@ -131,7 +131,13 @@ class GoogleHealthClient:
                     body["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
                 data = resp.json()
-                for pt in data.get("rollupDataPoints", []):
+                pts = data.get("rollupDataPoints", [])
+                if pts:
+                    logger.info("steps rollUp sample point keys: %s", list(pts[0].keys()))
+                    logger.info("steps rollUp sample point: %s", pts[0])
+                else:
+                    logger.info("steps rollUp returned no rollupDataPoints; full response keys: %s", list(data.keys()))
+                for pt in pts:
                     date_str = _rfc3339_to_date(pt.get("startTime", ""))
                     steps_obj = pt.get("steps", {})
                     # API returns countSum (string), not count
