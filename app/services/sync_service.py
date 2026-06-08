@@ -42,8 +42,8 @@ class SyncService:
             end_date = now.strftime("%Y-%m-%d")
 
             records = 0
-            records += await SyncService._fetch_and_store_steps(db, client, user_id, start_date, end_date)
             for _fetcher, _name in [
+                (SyncService._fetch_and_store_steps, "steps"),
                 (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
                 (SyncService._fetch_and_store_heart_rate_intraday, "heart_rate_intraday"),
                 (SyncService._fetch_and_store_sleep_sessions, "sleep"),
@@ -139,8 +139,8 @@ class SyncService:
             end_date = now.strftime("%Y-%m-%d")
 
             records = 0
-            records += await SyncService._fetch_and_store_steps(db, client, user_id, start_date, end_date)
             for _fetcher, _name in [
+                (SyncService._fetch_and_store_steps, "steps"),
                 (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
                 (SyncService._fetch_and_store_heart_rate_intraday, "heart_rate_intraday"),
                 (SyncService._fetch_and_store_sleep_sessions, "sleep"),
@@ -551,12 +551,18 @@ class SyncService:
                 end_date = now.strftime("%Y-%m-%d")
 
                 records = 0
-                records += await SyncService._fetch_and_store_steps(db, client, user_id, start_date, end_date)
-                records += await SyncService._fetch_and_store_heart_rate_daily(db, client, user_id, start_date, end_date)
-                records += await SyncService._fetch_and_store_heart_rate_intraday(db, client, user_id, start_date, end_date)
-                records += await SyncService._fetch_and_store_sleep_sessions(db, client, user_id, start_date, end_date)
-                records += await SyncService._fetch_and_store_workout_sessions(db, client, user_id, start_date, end_date)
-                records += await SyncService._fetch_and_store_weight(db, client, user_id, start_date, end_date)
+                for _fetcher, _name in [
+                    (SyncService._fetch_and_store_steps, "steps"),
+                    (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
+                    (SyncService._fetch_and_store_heart_rate_intraday, "heart_rate_intraday"),
+                    (SyncService._fetch_and_store_sleep_sessions, "sleep"),
+                    (SyncService._fetch_and_store_workout_sessions, "workouts"),
+                    (SyncService._fetch_and_store_weight, "weight"),
+                ]:
+                    try:
+                        records += await _fetcher(db, client, user_id, start_date, end_date)
+                    except Exception as _e:
+                        logger.warning("Non-fatal reconcile error for %s user=%s: %s", _name, user_id, _e)
                 await SyncService._compute_rolling_averages(db, user_id)
 
                 db.table("sync_runs").update({
