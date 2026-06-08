@@ -290,6 +290,7 @@ class GoogleHealthClient:
                     pt_date = start_time[:10]
                     if pt_date < start_date or pt_date >= next_day:
                         continue
+                    logger.info("SLEEP_RAW_DATAPOINT: %s", pt)
                     end_time = interval.get("endTime", "")
                     summary = sleep.get("summary", {})
                     minutes = float(summary.get("minutesAsleep", 0) or 0)
