@@ -33,7 +33,7 @@ async def build_context(user_id: str, mode: str, params: dict, db: Client) -> di
 def _get_summary(db: Client, user_id: str, days: int) -> dict:
     since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     result = db.table("daily_metrics").select(
-        "metric_date,steps_total,sleep_minutes_total,resting_heart_rate_avg,weight_latest"
+        "metric_date,steps_total,sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
     ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
     rows = result.data or []
 
@@ -45,14 +45,25 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
         return {"avg": round(avg, 1), "min": min(vals), "max": max(vals), "count": len(vals)}
 
     steps = _stats([r.get("steps_total") for r in rows])
-    sleep = _stats([r.get("sleep_minutes_total", 0) / 60 for r in rows if r.get("sleep_minutes_total")])
     hr = _stats([r.get("resting_heart_rate_avg") for r in rows])
     weights = [r.get("weight_latest") for r in rows if r.get("weight_latest")]
+
+    # Use the pre-aggregated sleep_7d_avg from the most recent row — this matches
+    # what the Overview card shows and is more reliable than computing from raw nightly
+    # values, which can include partial-sync days.
+    latest_7d_avg_min = next(
+        (float(r["sleep_7d_avg"]) for r in reversed(rows) if r.get("sleep_7d_avg")), None
+    )
+    sleep_7d_avg_hours = round(latest_7d_avg_min / 60, 2) if latest_7d_avg_min else None
+    sleep_nightly = _stats([float(r["sleep_minutes_total"]) / 60 for r in rows if r.get("sleep_minutes_total")])
 
     return {
         "days": days,
         "steps": steps,
-        "sleep_hours": sleep,
+        "sleep_hours": {
+            "rolling_avg": sleep_7d_avg_hours,
+            "nightly_stats": sleep_nightly,
+        },
         "resting_hr": hr,
         "weight": {"latest": weights[-1], "change": round(weights[-1] - weights[0], 2)} if len(weights) >= 2 else None,
     }
@@ -61,9 +72,10 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
 def _get_last_sleep(db: Client, user_id: str) -> dict | None:
     # Look back up to 3 days to find the most recent night with sleep data recorded.
     # Yesterday is preferred; today's row often has no sleep_minutes_total yet.
+    # Also fetch sleep_7d_avg from today's row so the model can compare last night vs rolling avg.
     since = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
     result = db.table("daily_metrics").select(
-        "metric_date,sleep_minutes_total"
+        "metric_date,sleep_minutes_total,sleep_7d_avg"
     ).eq("user_id", user_id).gte("metric_date", since).not_.is_(
         "sleep_minutes_total", "null"
     ).order("metric_date", desc=True).limit(1).execute()
@@ -71,9 +83,19 @@ def _get_last_sleep(db: Client, user_id: str) -> dict | None:
     if not rows:
         return None
     r = rows[0]
+
+    # Get today's rolling avg separately (today's row won't have sleep_minutes_total yet)
+    today = datetime.now(timezone.utc).date().isoformat()
+    today_result = db.table("daily_metrics").select(
+        "sleep_7d_avg"
+    ).eq("user_id", user_id).eq("metric_date", today).maybe_single().execute()
+    today_7d_avg_min = (today_result.data or {}).get("sleep_7d_avg") if today_result else None
+    rolling_avg_hours = round(float(today_7d_avg_min) / 60, 2) if today_7d_avg_min else None
+
     return {
         "date": r.get("metric_date"),
-        "duration_hours": round(r.get("sleep_minutes_total", 0) / 60, 2) if r.get("sleep_minutes_total") else None,
+        "duration_hours": round(float(r["sleep_minutes_total"]) / 60, 2) if r.get("sleep_minutes_total") else None,
+        "rolling_7d_avg_hours": rolling_avg_hours,
     }
 
 
