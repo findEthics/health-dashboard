@@ -51,7 +51,11 @@ class HuggingFaceProvider:
             {"role": "user", "content": full_user_message},
         ]
 
-        client = InferenceClient(model=self.model_id, token=self.api_token or None)
+        client = InferenceClient(
+            model=self.model_id,
+            token=self.api_token or None,
+            provider="auto",
+        )
 
         try:
             response = await asyncio.wait_for(
@@ -59,10 +63,10 @@ class HuggingFaceProvider:
                     None,
                     lambda: client.chat_completion(messages=messages, max_tokens=max_tokens),
                 ),
-                timeout=25.0,
+                timeout=30.0,
             )
         except asyncio.TimeoutError:
-            raise RuntimeError(f"HF inference timed out after 25s (model: {self.model_id})")
+            raise RuntimeError(f"HF inference timed out after 30s (model: {self.model_id})")
         except Exception as e:
             if self.model_id != HF_FALLBACK_MODEL_ID:
                 fallback = HuggingFaceProvider(model_id=HF_FALLBACK_MODEL_ID)
