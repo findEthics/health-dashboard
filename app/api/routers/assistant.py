@@ -25,18 +25,16 @@ def _load_prompt(name: str) -> str:
     return (PROMPTS_DIR / name).read_text()
 
 
-def _log_run(db, user_id: str, run_id: str, run_type: str, output: str, model_name: str, tokens_used: int, context_json: dict, thinking_trace: str):
+def _log_run(db, user_id: str, run_id: str, run_type: str, output: str, model_name: str, tokens_used: int, context_json: dict, thinking_trace: str = ""):
     """Log assistant run to database for audit and analytics."""
     try:
         db.table("assistant_runs").insert({
             "id": run_id,
             "user_id": user_id,
             "run_type": run_type,
-            "output": output,
+            "output_text": output,
             "model_name": model_name,
-            "tokens_used": tokens_used,
             "context_json": json.dumps(context_json, default=str),
-            "thinking_trace": thinking_trace or None,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }).execute()
     except Exception:
@@ -65,7 +63,7 @@ async def _run_assistant(
             max_tokens=800,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"AI provider error: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"AI provider error: {type(exc).__name__}: {exc}") from exc
 
     output_check = check_output(result["output"])
     final_output = result["output"] if output_check.allowed else output_check.safe_replacement
