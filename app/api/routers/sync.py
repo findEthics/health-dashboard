@@ -1,6 +1,8 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+import httpx
 from app.api.deps import get_db, get_current_user, verify_sync_secret
 from app.services.sync_service import SyncService
+from app.services.google_fitness_client import GoogleHealthClient, _to_rfc3339, _next_date
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
@@ -60,6 +62,26 @@ async def sync_history(
     ).eq("user_id", user_id).order("started_at", desc=True).limit(limit).execute()
 
     return {"runs": result.data or [], "count": len(result.data or [])}
+
+
+@router.get("/debug/steps-raw")
+async def debug_steps_raw(user: dict = Depends(get_current_user)):
+    """Debug: return raw Google Health API response for steps rollUp."""
+    db = get_db()
+    user_id = user["id"]
+    conn = db.table("oauth_connections").select("encrypted_access_token").eq("user_id", user_id).eq("provider", "google_health").eq("status", "active").maybe_single().execute()
+    if not conn or not conn.data:
+        raise HTTPException(status_code=400, detail="No active Google Health connection")
+    from app.services.encryption import decrypt
+    access_token = decrypt(conn.data["encrypted_access_token"])
+    url = "https://health.googleapis.com/v4/users/me/dataTypes/steps/dataPoints:rollUp"
+    body = {
+        "range": {"startTime": _to_rfc3339("2026-06-01"), "endTime": _to_rfc3339(_next_date("2026-06-07"))},
+        "windowSize": "86400s",
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(url, json=body, headers={"Authorization": f"Bearer {access_token}"})
+    return {"status": resp.status_code, "body": resp.json()}
 
 
 @router.post("/reconcile")
