@@ -3,7 +3,6 @@ import type { EChartsOption } from 'echarts'
 import { useSleepData } from '../hooks/useSleepData'
 import { LineChart } from '../components/charts/LineChart'
 import { BarChart } from '../components/charts/BarChart'
-import { ScatterChart } from '../components/charts/ScatterChart'
 import { chartWithGridDefaults } from '../components/charts/chartDefaults'
 import { ChartContainer } from '../components/shared/ChartContainer'
 import { ExportButton } from '../components/shared/ExportButton'
@@ -164,66 +163,53 @@ export function SleepPage() {
     }
   }, [data?.daily_duration])
 
-  // Section 2b: Bedtime scatter plot option
-  const bedtimeScatterOption: EChartsOption = useMemo(() => {
-    if (!data?.sessions) return {}
+  // Section 2b: Sleep consistency bar chart — coloured by whether the night hit goal
+  const sleepConsistencyOption: EChartsOption = useMemo(() => {
+    if (!data?.daily_duration) return {}
 
-    const scatterData = data.sessions.map((session) => {
-      const startTime = new Date(session.start_time)
-      const hour = startTime.getHours() + startTime.getMinutes() / 60
-      const durationHours = session.duration_hours
-      return [hour, durationHours]
-    })
+    const recent = data.daily_duration.slice(-30)
+    const dates = recent.map((d) => d.date)
+    const values = recent.map((d) => (d.value !== null ? parseFloat((d.value / 60).toFixed(2)) : null))
+
+    const coloredData = values.map((v) => ({
+      value: v,
+      itemStyle: {
+        color: v === null ? 'transparent' : v >= 7 ? '#14b8a6' : v >= 6 ? '#f59e0b' : '#ef4444',
+      },
+    }))
 
     return {
       ...chartWithGridDefaults,
       xAxis: {
         ...chartWithGridDefaults.xAxis,
-        type: 'value',
-        min: 0,
-        max: 24,
+        type: 'category',
+        data: dates,
         axisLabel: {
-          formatter: (val: number) => {
-            const h = Math.floor(val)
-            return `${h}:00`
-          },
+          ...((chartWithGridDefaults.xAxis as any)?.axisLabel ?? {}),
+          rotate: 30,
+          fontSize: 10,
         },
-        name: 'Bedtime',
       },
       yAxis: {
         ...chartWithGridDefaults.yAxis,
         type: 'value',
-        axisLabel: {
-          formatter: '{value} hrs',
-        },
-        name: 'Duration (hrs)',
+        axisLabel: { formatter: '{value} hrs' },
+        max: 10,
       },
       tooltip: {
         ...chartWithGridDefaults.tooltip,
-        trigger: 'item',
+        trigger: 'axis',
         formatter: (params: any) => {
-          if (params.componentSubType === 'scatter') {
-            const h = Math.floor(params.value[0])
-            const m = Math.round((params.value[0] % 1) * 60)
-            const time = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-            return `Bedtime: ${time}<br/>Duration: ${params.value[1].toFixed(1)} hrs`
-          }
-          return ''
+          const p = Array.isArray(params) ? params[0] : params
+          if (!p?.value) return p?.name ?? ''
+          const hrs = Number(p.value)
+          const label = hrs >= 7 ? '✓ Goal met' : hrs >= 6 ? '~ Close' : '✗ Short'
+          return `${p.name}<br/>${hrs.toFixed(1)} hrs &nbsp;${label}`
         },
       },
-      series: [
-        {
-          data: scatterData,
-          type: 'scatter',
-          symbolSize: 8,
-          itemStyle: {
-            color: '#14b8a6', // teal
-            opacity: 0.7,
-          },
-        },
-      ],
+      series: [{ data: coloredData, type: 'bar', barMaxWidth: 18 }],
     }
-  }, [data?.sessions])
+  }, [data?.daily_duration])
 
   // Section 3: KPI stats
   const kpiStats = useMemo(() => {
@@ -278,8 +264,8 @@ export function SleepPage() {
               <BarChart option={weekdayAvgOption} style={{ height: 240 }} />
             </div>
             <div>
-              <h3 className="text-sm font-medium text-gray-400 mb-2">Bedtime vs Duration</h3>
-              <ScatterChart option={bedtimeScatterOption} style={{ height: 240 }} />
+              <h3 className="text-sm font-medium text-gray-400 mb-2">Sleep Consistency (last 30 nights)</h3>
+              <BarChart option={sleepConsistencyOption} style={{ height: 240 }} />
             </div>
           </div>
         </div>
