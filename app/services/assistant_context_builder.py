@@ -59,9 +59,14 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
 
 
 def _get_last_sleep(db: Client, user_id: str) -> dict | None:
+    # Look back up to 3 days to find the most recent night with sleep data recorded.
+    # Yesterday is preferred; today's row often has no sleep_minutes_total yet.
+    since = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
     result = db.table("daily_metrics").select(
         "metric_date,sleep_minutes_total"
-    ).eq("user_id", user_id).order("metric_date", desc=True).limit(1).execute()
+    ).eq("user_id", user_id).gte("metric_date", since).not_.is_(
+        "sleep_minutes_total", "null"
+    ).order("metric_date", desc=True).limit(1).execute()
     rows = result.data or []
     if not rows:
         return None
