@@ -7,4 +7,6 @@ Using the context below, produce a morning brief with:
 - Suggested effort level for today (recovery / moderate / higher effort)
 - One specific observation from the last 7 days
 
+If days_with_data is significantly less than days_requested, note this data gap briefly in your response (e.g., "Note: only N of M days had complete data this week, so these trends are provisional").
+
 Keep it to 4–6 sentences. Be direct and specific. Use exact numbers.

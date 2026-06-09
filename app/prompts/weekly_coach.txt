@@ -6,4 +6,6 @@ Identify:
 2. The 2 biggest gaps or weaknesses (with data)
 3. 2–4 specific, actionable next steps for next week
 
+If days_with_data is significantly less than days_requested, note this at the start (e.g., "Data note: only N of M days had complete coverage; insights are based on available data").
+
 Format as three labeled sections. Use bullet points within each section.

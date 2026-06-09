@@ -3,6 +3,12 @@ from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Query
 from app.api.deps import get_current_user, get_db
+from app.services.data_queries import (
+    get_sleep_summary,
+    get_steps_summary,
+    get_hr_summary,
+    get_weight_summary,
+)
 from app.schemas.data import (
     DailyMetricPoint,
     IntradayPoint,
@@ -43,19 +49,25 @@ async def get_overview(range: str = Query("30d"), user: dict = Depends(get_curre
         "sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
     ).eq("user_id", user_id).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
 
+    sleep_summary = get_sleep_summary(db, user_id, days)
+    sleep_7d_avg_min = sleep_summary["sleep_7d_avg_minutes"] or 0.0
+    sleep_7d_avg_hours = round(sleep_7d_avg_min / 60, 2)
+
+    hr_summary = get_hr_summary(db, user_id, days)
+    rhr_latest = hr_summary["latest"]
+    rhr_stats = hr_summary["stats"]
+    rhr_7d_avg = rhr_stats["avg"] if rhr_stats else None
+
+    weight_summary = get_weight_summary(db, user_id, days)
+    weight_latest = weight_summary["latest"]
+    weight_change = weight_summary["change"]
+
     steps_total = sum(r.get("steps_total") or 0 for r in rows)
     steps_7d = next((float(r["steps_7d_avg"]) for r in reversed(rows) if r.get("steps_7d_avg")), 0.0)
     steps_30d = round(steps_total / days, 1) if days else 0.0
     workouts_count = sum(r.get("workout_count") or 0 for r in rows)
     workout_minutes = [r.get("workout_minutes_total") or 0 for r in rows if r.get("workout_count")]
     workout_min_avg = round(sum(workout_minutes) / len(workout_minutes), 1) if workout_minutes else 0.0
-    sleep_7d = next((float(r["sleep_7d_avg"]) for r in reversed(rows) if r.get("sleep_7d_avg")), 0.0)
-    rhr_latest = next((r["resting_heart_rate_avg"] for r in reversed(rows) if r.get("resting_heart_rate_avg")), None)
-    rhr_7d_vals = [r["resting_heart_rate_avg"] for r in rows[-7:] if r.get("resting_heart_rate_avg")]
-    rhr_7d_avg = round(sum(rhr_7d_vals) / len(rhr_7d_vals), 1) if rhr_7d_vals else None
-    weight_latest = next((r["weight_latest"] for r in reversed(rows) if r.get("weight_latest")), None)
-    weight_30d_ago = next((r["weight_latest"] for r in rows if r.get("weight_latest")), None)
-    weight_change = round(weight_latest - weight_30d_ago, 2) if weight_latest and weight_30d_ago else None
 
     return OverviewResponse(
         range_days=days,
@@ -64,7 +76,7 @@ async def get_overview(range: str = Query("30d"), user: dict = Depends(get_curre
         steps_30d_avg=steps_30d,
         workouts_count=workouts_count,
         workout_minutes_avg=workout_min_avg,
-        sleep_7d_avg_hours=round((sleep_7d or 0) / 60, 2),
+        sleep_7d_avg_hours=sleep_7d_avg_hours,
         resting_hr_latest=rhr_latest,
         resting_hr_7d_avg=rhr_7d_avg,
         weight_latest=weight_latest,

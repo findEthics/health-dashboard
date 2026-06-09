@@ -1,5 +1,12 @@
 from datetime import datetime, timezone, timedelta
 from supabase import Client
+from app.services.data_queries import (
+    get_sleep_summary,
+    get_steps_summary,
+    get_hr_summary,
+    get_weight_summary,
+    get_last_sleep as shared_get_last_sleep,
+)
 
 
 async def build_context(user_id: str, mode: str, params: dict, db: Client) -> dict:
@@ -11,15 +18,26 @@ async def build_context(user_id: str, mode: str, params: dict, db: Client) -> di
     }
 
     if mode in ("morning_brief", "chat_reply", "nightly_brief"):
-        context["windows"]["7d"] = _get_summary(db, user_id, 7)
-        context["windows"]["30d"] = _get_summary(db, user_id, 30)
+        summary_7d = _get_summary(db, user_id, 7)
+        summary_30d = _get_summary(db, user_id, 30)
+        context["windows"]["7d"] = summary_7d
+        context["windows"]["30d"] = summary_30d
         context["windows"]["last_night"] = _get_last_sleep(db, user_id)
         context["windows"]["today"] = _get_today(db, user_id)
+        context["data_completeness"] = {
+            "days_with_data": summary_7d.get("days_with_data"),
+            "days_requested": 7,
+        }
 
     elif mode == "weekly_coach":
-        context["windows"]["14d"] = _get_summary(db, user_id, 14)
+        summary_14d = _get_summary(db, user_id, 14)
+        context["windows"]["14d"] = summary_14d
         context["windows"]["streaks"] = _get_streaks(db, user_id)
         context["windows"]["anomalies"] = _get_anomalies(db, user_id)
+        context["data_completeness"] = {
+            "days_with_data": summary_14d.get("days_with_data"),
+            "days_requested": 14,
+        }
 
     elif mode == "chart_explainer":
         context["chart_data"] = params.get("chart_data")
@@ -48,17 +66,15 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
     hr = _stats([r.get("resting_heart_rate_avg") for r in rows])
     weights = [r.get("weight_latest") for r in rows if r.get("weight_latest")]
 
-    # Use the pre-aggregated sleep_7d_avg from the most recent row — this matches
-    # what the Overview card shows and is more reliable than computing from raw nightly
-    # values, which can include partial-sync days.
-    latest_7d_avg_min = next(
-        (float(r["sleep_7d_avg"]) for r in reversed(rows) if r.get("sleep_7d_avg")), None
-    )
-    sleep_7d_avg_hours = round(latest_7d_avg_min / 60, 2) if latest_7d_avg_min else None
+    days_with_data = len([r for r in rows if r.get("steps_total")])
+
+    sleep_summary = get_sleep_summary(db, user_id, days)
+    sleep_7d_avg_hours = round(sleep_summary["sleep_7d_avg_minutes"] / 60, 2) if sleep_summary["sleep_7d_avg_minutes"] else None
     sleep_nightly = _stats([float(r["sleep_minutes_total"]) / 60 for r in rows if r.get("sleep_minutes_total")])
 
     return {
         "days": days,
+        "days_with_data": days_with_data,
         "steps": steps,
         "sleep_hours": {
             "rolling_avg": sleep_7d_avg_hours,
@@ -70,33 +86,7 @@ def _get_summary(db: Client, user_id: str, days: int) -> dict:
 
 
 def _get_last_sleep(db: Client, user_id: str) -> dict | None:
-    # Look back up to 3 days to find the most recent night with sleep data recorded.
-    # Yesterday is preferred; today's row often has no sleep_minutes_total yet.
-    # Also fetch sleep_7d_avg from today's row so the model can compare last night vs rolling avg.
-    since = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
-    result = db.table("daily_metrics").select(
-        "metric_date,sleep_minutes_total,sleep_7d_avg"
-    ).eq("user_id", user_id).gte("metric_date", since).not_.is_(
-        "sleep_minutes_total", "null"
-    ).order("metric_date", desc=True).limit(1).execute()
-    rows = result.data or []
-    if not rows:
-        return None
-    r = rows[0]
-
-    # Get today's rolling avg separately (today's row won't have sleep_minutes_total yet)
-    today = datetime.now(timezone.utc).date().isoformat()
-    today_result = db.table("daily_metrics").select(
-        "sleep_7d_avg"
-    ).eq("user_id", user_id).eq("metric_date", today).maybe_single().execute()
-    today_7d_avg_min = (today_result.data or {}).get("sleep_7d_avg") if today_result else None
-    rolling_avg_hours = round(float(today_7d_avg_min) / 60, 2) if today_7d_avg_min else None
-
-    return {
-        "date": r.get("metric_date"),
-        "duration_hours": round(float(r["sleep_minutes_total"]) / 60, 2) if r.get("sleep_minutes_total") else None,
-        "rolling_7d_avg_hours": rolling_avg_hours,
-    }
+    return shared_get_last_sleep(db, user_id)
 
 
 def _get_today(db: Client, user_id: str) -> dict:
