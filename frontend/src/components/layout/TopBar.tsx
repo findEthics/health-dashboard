@@ -26,7 +26,14 @@ export function TopBar() {
     if (sync?.last_run?.status === 'running') return 'Syncing…'
     if (sync?.last_run?.status === 'completed' && sync.last_run.completed_at) {
       const d = new Date(sync.last_run.completed_at)
-      return `Synced ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
+      const now = new Date()
+      const isToday = d.toDateString() === now.toDateString()
+      if (isToday) {
+        return `Synced ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
+      }
+      const day = String(d.getDate()).padStart(2, '0')
+      const month = d.toLocaleString([], { month: 'short' })
+      return `Synced ${day}-${month}`
     }
     return 'Never synced'
   })()
