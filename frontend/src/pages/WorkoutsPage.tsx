@@ -202,7 +202,7 @@ export function WorkoutsPage() {
               </tr>
             </thead>
           </table>
-          <div className="overflow-y-auto" style={{ maxHeight: '410px' }}>
+          <div className="overflow-y-auto" style={{ maxHeight: '370px' }}>
             <table className="w-full text-sm border-collapse">
               <tbody>
                 {[...data.sessions]
