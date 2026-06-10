@@ -1,12 +1,20 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useUIStore } from '../../store/uiStore'
 import { useSyncStatus } from '../../hooks/useSyncStatus'
 import api from '../../lib/api'
+import { keys } from '../../lib/queryKeys'
 
 const RANGES = ['7d', '30d', '90d', '180d', '365d', 'all'] as const
 
 export function TopBar() {
   const { dateRange, setDateRange, toggleSidebarMobile } = useUIStore()
   const { data: sync } = useSyncStatus()
+  const qc = useQueryClient()
+
+  const syncMutation = useMutation({
+    mutationFn: () => api.post('/sync/run'),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.syncStatus }),
+  })
 
   const handleDisconnect = async () => {
     if (!confirm('Disconnect your Google account?')) return
@@ -49,6 +57,13 @@ export function TopBar() {
       </div>
       <div className="flex items-center gap-4 shrink-0">
         <span className="hidden sm:inline text-xs text-gray-500">{syncLabel}</span>
+        <button
+          onClick={() => syncMutation.mutate()}
+          disabled={syncMutation.isPending}
+          className="text-xs text-brand-500 hover:text-brand-400 disabled:opacity-50 transition-colors"
+        >
+          {syncMutation.isPending ? 'Syncing…' : 'Sync'}
+        </button>
         <button
           onClick={handleDisconnect}
           className="text-xs text-red-400 hover:text-red-300"
