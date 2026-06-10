@@ -201,23 +201,29 @@ export function WorkoutsPage() {
                 <th className="px-4 py-2 text-right">Duration</th>
               </tr>
             </thead>
-            <tbody>
-              {data.sessions.map(session => (
-                <tr
-                  key={session.id}
-                  className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors"
-                >
-                  <td className="px-4 py-2 text-gray-300">
-                    {new Date(session.start_time).toLocaleDateString()}
-                  </td>
-                  <td className="px-4 py-2 text-gray-300">{session.activity_name}</td>
-                  <td className="px-4 py-2 text-right text-gray-300">
-                    {session.duration_minutes} min
-                  </td>
-                </tr>
-              ))}
-            </tbody>
           </table>
+          <div className="overflow-y-auto" style={{ maxHeight: '410px' }}>
+            <table className="w-full text-sm border-collapse">
+              <tbody>
+                {[...data.sessions]
+                  .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime())
+                  .map(session => (
+                    <tr
+                      key={session.id}
+                      className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors"
+                    >
+                      <td className="px-4 py-2 text-gray-300">
+                        {new Date(session.start_time).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-2 text-gray-300">{session.activity_name}</td>
+                      <td className="px-4 py-2 text-right text-gray-300">
+                        {session.duration_minutes} min
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
