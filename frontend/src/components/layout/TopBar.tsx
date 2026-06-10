@@ -26,7 +26,7 @@ export function TopBar() {
     if (sync?.last_run?.status === 'running') return 'Syncing…'
     if (sync?.last_run?.status === 'completed' && sync.last_run.completed_at) {
       const d = new Date(sync.last_run.completed_at)
-      return `Synced ${d.toLocaleTimeString()}`
+      return `Synced ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
     }
     return 'Never synced'
   })()
