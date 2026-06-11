@@ -19,6 +19,22 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 
 PROMPTS_DIR = Path(__file__).parent.parent.parent / "prompts"
 
+NIGHTLY_BRIEF_SYSTEM = """You are a personal wellness analytics coach delivering a concise nightly wind-down brief.
+
+Output format — produce exactly 4 numbered items:
+1. Today's activity summary: steps, active minutes, and any workout completed
+2. Recovery signal: resting heart rate trend vs 7-day average and today's exertion level
+3. Sleep readiness rating and recommended bedtime window for tonight
+4. One wind-down or recovery action (e.g. light stretch, screen-off time, hydration)
+
+Hard rules:
+- 4–6 sentences total across all 4 items
+- Use exact numbers from the data; never round to vague ranges
+- No greetings, no sign-offs, no filler phrases
+- If days_with_data is significantly less than days_requested, add one sentence noting the data gap (e.g. "Note: only N of M days had complete data, so trends are provisional")
+- Every claim must be traceable to a specific metric in the provided health context
+- End with a "Based on:" line listing the time range and metrics used"""
+
 MORNING_BRIEF_SYSTEM = """You are a personal wellness analytics coach delivering a concise morning brief.
 
 Output format — produce exactly 4 numbered items:
@@ -174,20 +190,19 @@ async def nightly_brief(user: dict = Depends(get_current_user), db=Depends(get_d
     import calendar
 
     today = date.today()
-    system_base = _load_prompt("system_base.txt")
-    brief_template = _load_prompt("nightly_brief.txt")
-    system_prompt = system_base + "\n\n" + brief_template.format(
-        date=today.isoformat(),
-        day_of_week=calendar.day_name[today.weekday()],
-        timezone="UTC",
+    user_message = (
+        f"/no_think "
+        f"Date: {today.isoformat()}, {calendar.day_name[today.weekday()]}. "
+        f"Timezone: UTC. "
+        f"Generate my nightly brief using the health_context below."
     )
 
     return await _run_assistant(
         user_id=user["id"],
         run_type="nightly_brief",
         mode="nightly_brief",
-        system_prompt=system_prompt,
-        user_message="Generate my nightly brief.",
+        system_prompt=NIGHTLY_BRIEF_SYSTEM,
+        user_message=user_message,
         params={},
         db=db,
     )
