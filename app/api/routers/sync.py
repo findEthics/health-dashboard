@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from datetime import datetime, timezone, timedelta
 from app.api.deps import get_db, get_current_user, verify_sync_secret
 from app.services.sync_service import SyncService
@@ -10,10 +10,27 @@ SYNC_TIMEOUT_MINUTES = 10
 
 @router.post("/run")
 async def trigger_sync(
+    request: Request,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(get_current_user),
 ):
-    """Trigger an incremental sync for the authenticated user."""
+    """Trigger an incremental sync.
+
+    - Session cookie → incremental sync for that user only.
+    - X-Sync-Secret header → incremental sweep for all active users (pg_cron path).
+    """
+    sync_secret = request.headers.get("X-Sync-Secret")
+    if sync_secret:
+        # Cron-triggered path — validate secret, run all users
+        await verify_sync_secret(request)
+        background_tasks.add_task(SyncService.run_incremental_all_users)
+        return {"status": "started", "message": "Incremental sweep triggered for all users"}
+
+    # Manual/user path — validate session
+    try:
+        user = await get_current_user(request)
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
     db = get_db()
     user_id = user["id"]
 
@@ -35,7 +52,7 @@ async def trigger_sync(
         db.table("sync_runs").update({
             "status": "failed",
             "completed_at": now,
-            "error_message": f"Marked failed - stuck running state, server likely restarted mid-run",
+            "error_message": "Marked failed - stuck running state, server likely restarted mid-run",
         }).eq("id", running.data["id"]).execute()
 
     background_tasks.add_task(SyncService.run_incremental, user_id)

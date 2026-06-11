@@ -586,6 +586,39 @@ class SyncService:
         return results
 
     @staticmethod
+    async def run_incremental_all_users() -> dict:
+        """Hourly incremental sweep: run incremental sync for every active user."""
+        db = get_db()
+        users = await SyncService.get_all_active_users(db)
+        results = {"total": len(users), "completed": 0, "failed": 0, "skipped": 0, "details": []}
+
+        for user_row in users:
+            user_id = user_row["id"]
+            conn = (
+                db.table("oauth_connections")
+                .select("id")
+                .eq("user_id", user_id)
+                .eq("provider", "google_health")
+                .eq("status", "active")
+                .maybe_single()
+                .execute()
+            )
+            if not conn or not conn.data:
+                results["skipped"] += 1
+                results["details"].append({"user_id": user_id, "status": "skipped", "reason": "no_active_connection"})
+                continue
+
+            try:
+                run_info = await SyncService.run_incremental(user_id)
+                results["completed"] += 1
+                results["details"].append({"user_id": user_id, "status": "completed", "records_processed": run_info.get("records_processed", 0)})
+            except Exception as exc:
+                results["failed"] += 1
+                results["details"].append({"user_id": user_id, "status": "failed", "error": str(exc)[:200]})
+
+        return results
+
+    @staticmethod
     async def get_all_active_users(db) -> list:
         result = db.table("users").select("id").eq("is_active", True).execute()
         return result.data or []
