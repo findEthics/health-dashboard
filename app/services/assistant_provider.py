@@ -61,7 +61,13 @@ class HuggingFaceProvider:
             response = await asyncio.wait_for(
                 asyncio.get_event_loop().run_in_executor(
                     None,
-                    lambda: client.chat_completion(messages=messages, max_tokens=max_tokens),
+                    lambda: client.chat_completion(
+                        messages=messages,
+                        max_tokens=max_tokens,
+                        temperature=0.6,
+                        top_p=0.95,
+                        extra_body={"top_k": 20},
+                    ),
                 ),
                 timeout=30.0,
             )
@@ -73,7 +79,7 @@ class HuggingFaceProvider:
                 return await fallback.generate(system_prompt, user_message, context, max_tokens)
             raise RuntimeError(f"HF inference error: {e}") from e
 
-        raw_output = response.choices[0].message.content
+        raw_output = response.choices[0].message.content or ""
         tokens_used = getattr(response.usage, "total_tokens", 0) if response.usage else 0
 
         think_match = _THINK_RE.search(raw_output)

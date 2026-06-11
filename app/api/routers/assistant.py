@@ -19,6 +19,27 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 
 PROMPTS_DIR = Path(__file__).parent.parent.parent / "prompts"
 
+MORNING_BRIEF_SYSTEM = """You are a personal wellness analytics coach delivering a concise morning brief.
+
+Output format — produce exactly 4 numbered items:
+1. Last night's sleep: duration, timing, and any anomaly
+2. Readiness: resting heart rate vs 7-day average
+3. Suggested effort level for today
+4. One specific observation from the last 7 days
+
+Effort level decision rules:
+- Recovery: sleep < 6 h OR resting HR > 7-day avg by 5+ bpm
+- Moderate: sleep 6–7 h OR resting HR within 5 bpm of avg
+- Higher Effort: sleep ≥ 7 h AND resting HR ≤ 7-day avg
+
+Hard rules:
+- 4–6 sentences total across all 4 items
+- Use exact numbers from the data; never round to vague ranges
+- No greetings, no sign-offs, no filler phrases
+- If days_with_data is significantly less than days_requested, add one sentence noting the data gap (e.g. "Note: only N of M days had complete data, so trends are provisional")
+- Every claim must be traceable to a specific metric in the provided health context
+- End with a "Based on:" line listing the time range and metrics used"""
+
 
 def _load_prompt(name: str) -> str:
     """Load a prompt template from the prompts directory."""
@@ -129,20 +150,19 @@ async def morning_brief(user: dict = Depends(get_current_user), db=Depends(get_d
     import calendar
 
     today = date.today()
-    system_base = _load_prompt("system_base.txt")
-    brief_template = _load_prompt("morning_brief.txt")
-    system_prompt = system_base + "\n\n" + brief_template.format(
-        date=today.isoformat(),
-        day_of_week=calendar.day_name[today.weekday()],
-        timezone="UTC",
+    user_message = (
+        f"/no_think "
+        f"Date: {today.isoformat()}, {calendar.day_name[today.weekday()]}. "
+        f"Timezone: UTC. "
+        f"Generate my morning brief using the health_context below."
     )
 
     return await _run_assistant(
         user_id=user["id"],
         run_type="morning_brief",
         mode="morning_brief",
-        system_prompt=system_prompt,
-        user_message="Generate my morning brief.",
+        system_prompt=MORNING_BRIEF_SYSTEM,
+        user_message=user_message,
         params={},
         db=db,
     )
