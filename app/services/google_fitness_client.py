@@ -15,6 +15,8 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 _MAX_RETRIES = 3
 _BASE_DELAY = 1.0
+_429_BASE_DELAY = 2.0
+_429_MAX_JITTER = 1.0
 
 ACTIVITY_TYPE_NAMES = {
     0: "In Vehicle", 1: "Biking", 2: "On Foot", 3: "Still", 4: "Unknown",
@@ -75,12 +77,54 @@ def _to_rfc3339_str(ts) -> str:
     return str(ts) if ts else ""
 
 
+def _chunk_date_range(start_date: str, end_date: str, max_days: int) -> list[tuple[str, str]]:
+    chunks = []
+    cur = datetime.strptime(start_date, "%Y-%m-%d").date()
+    end = datetime.strptime(end_date, "%Y-%m-%d").date()
+    while cur <= end:
+        chunk_end = min(cur + timedelta(days=max_days - 1), end)
+        chunks.append((cur.strftime("%Y-%m-%d"), chunk_end.strftime("%Y-%m-%d")))
+        cur = chunk_end + timedelta(days=1)
+    return chunks
+
+
+def _parse_retry_after(response: httpx.Response) -> float | None:
+    val = response.headers.get("Retry-After")
+    if not val:
+        return None
+    try:
+        return float(val)
+    except ValueError:
+        try:
+            from email.utils import parsedate_to_datetime
+            dt = parsedate_to_datetime(val)
+            return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            return None
+
+
+def _log_4xx_diagnostic(response: httpx.Response) -> None:
+    try:
+        req = response.request
+        body_str = ""
+        if req.method in ("POST", "PUT", "PATCH"):
+            body_str = f" | body={req.content.decode('utf-8', errors='replace')}"
+        logger.debug(
+            "HTTP %d %s %s%s | response=%s",
+            response.status_code, req.method, req.url, body_str, response.text,
+        )
+    except Exception as exc:
+        logger.debug("Could not log 4xx diagnostic: %s", exc)
+
+
 async def _with_retry(fn: Callable[[], Coroutine[Any, Any, httpx.Response]]) -> httpx.Response:
     last_exc: Exception | None = None
     for attempt in range(_MAX_RETRIES + 1):
         try:
             resp = await fn()
             if resp.status_code not in _RETRYABLE_STATUSES:
+                if 400 <= resp.status_code < 500:
+                    _log_4xx_diagnostic(resp)
                 resp.raise_for_status()
                 return resp
             if attempt == _MAX_RETRIES:
@@ -95,11 +139,30 @@ async def _with_retry(fn: Callable[[], Coroutine[Any, Any, httpx.Response]]) -> 
                 raise
             last_exc = exc
 
-        delay = _BASE_DELAY * (2 ** attempt) + random.uniform(0, 0.5)
-        logger.warning(
-            "Google API transient error (attempt %d/%d), retrying in %.1fs: %s",
-            attempt + 1, _MAX_RETRIES + 1, delay, last_exc,
+        is_429 = (
+            isinstance(last_exc, httpx.HTTPStatusError)
+            and last_exc.response.status_code == 429
         )
+        if is_429:
+            retry_after = _parse_retry_after(last_exc.response)
+            if retry_after is not None:
+                delay = max(retry_after, _429_BASE_DELAY * (2 ** attempt))
+                logger.warning(
+                    "Google API rate limited (attempt %d/%d), Retry-After=%.0fs, retrying in %.1fs",
+                    attempt + 1, _MAX_RETRIES + 1, retry_after, delay,
+                )
+            else:
+                delay = _429_BASE_DELAY * (2 ** attempt) + random.uniform(0, _429_MAX_JITTER)
+                logger.warning(
+                    "Google API rate limited (attempt %d/%d), retrying in %.1fs",
+                    attempt + 1, _MAX_RETRIES + 1, delay,
+                )
+        else:
+            delay = _BASE_DELAY * (2 ** attempt) + random.uniform(0, 0.5)
+            logger.warning(
+                "Google API transient error (attempt %d/%d), retrying in %.1fs: %s",
+                attempt + 1, _MAX_RETRIES + 1, delay, last_exc,
+            )
         await asyncio.sleep(delay)
 
     raise last_exc  # type: ignore[misc]
@@ -116,30 +179,30 @@ class GoogleHealthClient:
 
     async def get_steps_daily(self, start_date: str, end_date: str) -> List[dict]:
         url = f"{BASE_URL}/dataTypes/steps/dataPoints:rollUp"
-        body = {
-            "range": {
-                "startTime": _to_rfc3339(start_date),
-                "endTime": _to_rfc3339(_next_date(end_date)),
-            },
-            "windowSize": "86400s",
-        }
         results = []
-        page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
-            while True:
-                if page_token:
-                    body["pageToken"] = page_token
-                resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
-                data = resp.json()
-                for pt in data.get("rollupDataPoints", []):
-                    date_str = _rfc3339_to_date(pt.get("startTime", ""))
-                    steps_obj = pt.get("steps", {})
-                    # API returns countSum (string), not count
-                    steps = int(steps_obj.get("countSum") or steps_obj.get("count") or 0)
-                    results.append({"date": date_str, "steps": steps})
-                page_token = data.get("nextPageToken")
-                if not page_token:
-                    break
+            for chunk_start, chunk_end in _chunk_date_range(start_date, end_date, 90):
+                body: dict = {
+                    "range": {
+                        "startTime": _to_rfc3339(chunk_start),
+                        "endTime": _to_rfc3339(_next_date(chunk_end)),
+                    },
+                    "windowSize": "86400s",
+                }
+                page_token: str | None = None
+                while True:
+                    if page_token:
+                        body["pageToken"] = page_token
+                    resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
+                    data = resp.json()
+                    for pt in data.get("rollupDataPoints", []):
+                        date_str = _rfc3339_to_date(pt.get("startTime", ""))
+                        steps_obj = pt.get("steps", {})
+                        steps = int(steps_obj.get("countSum") or steps_obj.get("count") or 0)
+                        results.append({"date": date_str, "steps": steps})
+                    page_token = data.get("nextPageToken")
+                    if not page_token:
+                        break
         return results
 
     async def get_steps_intraday(self, date_str: str) -> List[dict]:
@@ -147,8 +210,8 @@ class GoogleHealthClient:
         next_day = _next_date(date_str)
         params = {
             "filter": (
-                f'steps.interval.civil_start_time >= "{date_str}" '
-                f'AND steps.interval.civil_start_time < "{next_day}"'
+                f'interval.civil_start_time >= "{date_str}" '
+                f'AND interval.civil_start_time < "{next_day}"'
             )
         }
         results = []
@@ -171,43 +234,48 @@ class GoogleHealthClient:
 
     async def get_heart_rate_daily(self, start_date: str, end_date: str) -> List[dict]:
         rollup_url = f"{BASE_URL}/dataTypes/heart-rate/dataPoints:rollUp"
-        rollup_body = {
-            "range": {
-                "startTime": _to_rfc3339(start_date),
-                "endTime": _to_rfc3339(_next_date(end_date)),
-            },
-            "windowSize": "86400s",
-        }
         resting_url = f"{BASE_URL}/dataTypes/daily-resting-heart-rate/dataPoints"
 
         rollup_by_date: dict[str, dict] = {}
         resting_by_date: dict[str, float] = {}
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            # Fetch rollup (avg, max) via POST
-            page_token: str | None = None
-            while True:
-                if page_token:
-                    rollup_body["pageToken"] = page_token
-                resp = await _with_retry(lambda: client.post(rollup_url, json=rollup_body, headers=self._headers))
-                data = resp.json()
-                for pt in data.get("rollupDataPoints", []):
-                    d = _rfc3339_to_date(pt.get("startTime", ""))
-                    hr = pt.get("heartRate", {})
-                    rollup_by_date[d] = {
-                        "hr_avg": float(hr.get("beatsPerMinuteAvg", 0) or 0),
-                        "hr_max": float(hr.get("beatsPerMinuteMax", 0) or 0),
-                    }
-                page_token = data.get("nextPageToken")
-                if not page_token:
-                    break
+            # Chunk by 14 days — Google hard limit for heart-rate rollUp
+            for chunk_start, chunk_end in _chunk_date_range(start_date, end_date, 14):
+                rollup_body: dict = {
+                    "range": {
+                        "startTime": _to_rfc3339(chunk_start),
+                        "endTime": _to_rfc3339(_next_date(chunk_end)),
+                    },
+                    "windowSize": "86400s",
+                }
+                page_token: str | None = None
+                while True:
+                    if page_token:
+                        rollup_body["pageToken"] = page_token
+                    resp = await _with_retry(lambda: client.post(rollup_url, json=rollup_body, headers=self._headers))
+                    data = resp.json()
+                    for pt in data.get("rollupDataPoints", []):
+                        d = _rfc3339_to_date(pt.get("startTime", ""))
+                        hr = pt.get("heartRate", {})
+                        rollup_by_date[d] = {
+                            "hr_avg": float(hr.get("beatsPerMinuteAvg", 0) or 0),
+                            "hr_max": float(hr.get("beatsPerMinuteMax", 0) or 0),
+                        }
+                    page_token = data.get("nextPageToken")
+                    if not page_token:
+                        break
 
-            # Fetch resting HR — no filter supported; list all and filter client-side
-            # Response shape: {"dailyRestingHeartRate": {"date": {"year":2026,"month":6,"day":7}, "beatsPerMinute": "62"}}
+            # Fetch resting HR with date range filter
             try:
                 page_token = None
                 while True:
-                    params: dict = {}
+                    params: dict = {
+                        "filter": (
+                            f'interval.startTime >= "{_to_rfc3339(start_date)}" '
+                            f'AND interval.startTime < "{_to_rfc3339(_next_date(end_date))}"'
+                        )
+                    }
                     if page_token:
                         params["pageToken"] = page_token
                     resp = await _with_retry(lambda: client.get(resting_url, params=params, headers=self._headers))
@@ -241,15 +309,19 @@ class GoogleHealthClient:
         ]
 
     async def get_heart_rate_intraday(self, date_str: str) -> List[dict]:
-        # HR intraday doesn't support filter or startTime/endTime params — list all, filter client-side
-        # Response shape: {"heartRate": {"sampleTime": {"physicalTime": "2026-06-07T10:08:20Z", ...}}}
+        # HR intraday supports filter on sampleTime.physicalTime
         url = f"{BASE_URL}/dataTypes/heart-rate/dataPoints"
         next_day = _next_date(date_str)
         results = []
         page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
-                params: dict = {}
+                params: dict = {
+                    "filter": (
+                        f'sampleTime.physicalTime >= "{_to_rfc3339(date_str)}" '
+                        f'AND sampleTime.physicalTime < "{_to_rfc3339(next_day)}"'
+                    )
+                }
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
@@ -270,15 +342,19 @@ class GoogleHealthClient:
     # ------------------------------------------------------------------
 
     async def get_sleep_sessions(self, start_date: str, end_date: str) -> List[dict]:
-        # Sleep doesn't support filter params — list all, filter client-side by interval.startTime date
-        # Response shape: sleep.interval.startTime (RFC3339 str), sleep.summary.minutesAsleep (str)
+        # Sleep supports filter on interval.startTime
         url = f"{BASE_URL}/dataTypes/sleep/dataPoints"
         next_day = _next_date(end_date)
         results = []
         page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
-                params: dict = {}
+                params: dict = {
+                    "filter": (
+                        f'interval.startTime >= "{_to_rfc3339(start_date)}" '
+                        f'AND interval.startTime < "{_to_rfc3339(next_day)}"'
+                    )
+                }
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
@@ -312,7 +388,10 @@ class GoogleHealthClient:
     async def get_workout_sessions(self, start_date: str, end_date: str) -> List[dict]:
         url = f"{BASE_URL}/dataTypes/exercise/dataPoints"
         params = {
-            "filter": f'exercise.interval.civil_start_time >= "{start_date}"'
+            "filter": (
+                f'interval.civil_start_time >= "{start_date}" '
+                f'AND interval.civil_start_time <= "{end_date}"'
+            )
         }
         results = []
         page_token: str | None = None
@@ -354,35 +433,34 @@ class GoogleHealthClient:
     # ------------------------------------------------------------------
 
     async def get_weight(self, start_date: str, end_date: str) -> List[dict]:
-        # Weight list endpoint doesn't support startTime/endTime params; use rollUp instead
-        # Response shape: {"rollupDataPoints": [{"startTime": "...", "weight": {"weightGramsAvg": 71000}}]}
         url = f"{BASE_URL}/dataTypes/weight/dataPoints:rollUp"
-        body = {
-            "range": {
-                "startTime": _to_rfc3339(start_date),
-                "endTime": _to_rfc3339(_next_date(end_date)),
-            },
-            "windowSize": "86400s",
-        }
         results = []
-        page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
-            while True:
-                if page_token:
-                    body["pageToken"] = page_token
-                resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
-                data = resp.json()
-                for pt in data.get("rollupDataPoints", []):
-                    date_str = _rfc3339_to_date(pt.get("startTime", ""))
-                    grams = float(pt.get("weight", {}).get("weightGramsAvg", 0) or 0)
-                    if date_str and grams:
-                        results.append({
-                            "date": date_str,
-                            "weight_kg": grams / 1000,
-                        })
-                page_token = data.get("nextPageToken")
-                if not page_token:
-                    break
+            for chunk_start, chunk_end in _chunk_date_range(start_date, end_date, 90):
+                body: dict = {
+                    "range": {
+                        "startTime": _to_rfc3339(chunk_start),
+                        "endTime": _to_rfc3339(_next_date(chunk_end)),
+                    },
+                    "windowSize": "86400s",
+                }
+                page_token: str | None = None
+                while True:
+                    if page_token:
+                        body["pageToken"] = page_token
+                    resp = await _with_retry(lambda: client.post(url, json=body, headers=self._headers))
+                    data = resp.json()
+                    for pt in data.get("rollupDataPoints", []):
+                        date_str = _rfc3339_to_date(pt.get("startTime", ""))
+                        grams = float(pt.get("weight", {}).get("weightGramsAvg", 0) or 0)
+                        if date_str and grams:
+                            results.append({
+                                "date": date_str,
+                                "weight_kg": grams / 1000,
+                            })
+                    page_token = data.get("nextPageToken")
+                    if not page_token:
+                        break
         return results
 
     # ------------------------------------------------------------------
@@ -390,15 +468,19 @@ class GoogleHealthClient:
     # ------------------------------------------------------------------
 
     async def get_body_fat(self, start_date: str, end_date: str) -> List[dict]:
-        # GET /dataTypes/body-fat/dataPoints — no filter params; list all, filter client-side
-        # Response: {"dataPoints": [{"bodyFat": {"sampleTime": {"physicalTime": "..."}, "percentage": 24.5}}]}
+        # GET /dataTypes/body-fat/dataPoints — supports filter on sampleTime.physicalTime
         url = f"{BASE_URL}/dataTypes/body-fat/dataPoints"
         next_day = _next_date(end_date)
         results = []
         page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
-                params: dict = {}
+                params: dict = {
+                    "filter": (
+                        f'sampleTime.physicalTime >= "{_to_rfc3339(start_date)}" '
+                        f'AND sampleTime.physicalTime < "{_to_rfc3339(next_day)}"'
+                    )
+                }
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
