@@ -386,6 +386,39 @@ class GoogleHealthClient:
         return results
 
     # ------------------------------------------------------------------
+    # Body fat
+    # ------------------------------------------------------------------
+
+    async def get_body_fat(self, start_date: str, end_date: str) -> List[dict]:
+        # GET /dataTypes/body-fat/dataPoints — no filter params; list all, filter client-side
+        # Response: {"dataPoints": [{"bodyFat": {"sampleTime": {"physicalTime": "..."}, "percentage": 24.5}}]}
+        url = f"{BASE_URL}/dataTypes/body-fat/dataPoints"
+        next_day = _next_date(end_date)
+        results = []
+        page_token: str | None = None
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                params: dict = {}
+                if page_token:
+                    params["pageToken"] = page_token
+                resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
+                data = resp.json()
+                for pt in data.get("dataPoints", []):
+                    bf = pt.get("bodyFat", {})
+                    ts = bf.get("sampleTime", {})
+                    physical_time = ts.get("physicalTime", "") if isinstance(ts, dict) else str(ts)
+                    pt_date = physical_time[:10]
+                    if not pt_date or pt_date < start_date or pt_date >= next_day:
+                        continue
+                    pct = float(bf.get("percentage", 0) or 0)
+                    if pct > 0:
+                        results.append({"date": pt_date, "body_fat_pct": round(pct, 2)})
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        return results
+
+    # ------------------------------------------------------------------
     # Auth helpers
     # ------------------------------------------------------------------
 

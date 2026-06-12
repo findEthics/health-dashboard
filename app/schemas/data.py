@@ -28,6 +28,8 @@ class OverviewResponse(BaseModel):
     resting_hr_7d_avg: Optional[float] = None
     weight_latest: Optional[float] = None
     weight_change_30d: Optional[float] = None
+    body_fat_pct_latest: Optional[float] = None
+    bmi_latest: Optional[float] = None
     anomalies: List[dict] = []
     correlations: List[dict] = []
 
@@ -76,11 +78,20 @@ class SleepResponse(BaseModel):
     daily_duration: List[DailyMetricPoint]
 
 
+class BodyFatPoint(BaseModel):
+    """A single daily body fat / BMI data point."""
+    date: str
+    body_fat_pct: Optional[float] = None
+    body_fat_7d_avg: Optional[float] = None
+    bmi: Optional[float] = None
+
+
 class WeightResponse(BaseModel):
     """Response model for weight data."""
     range_days: int
     data: List[DailyMetricPoint]
     rolling_7d: List[DailyMetricPoint]
+    body_fat: List[BodyFatPoint] = []
 
 
 class CorrelationsResponse(BaseModel):

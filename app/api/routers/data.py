@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Body
 from app.api.deps import get_current_user, get_db
 from app.services.data_queries import (
     get_sleep_summary,
@@ -10,6 +10,7 @@ from app.services.data_queries import (
     get_weight_summary,
 )
 from app.schemas.data import (
+    BodyFatPoint,
     DailyMetricPoint,
     IntradayPoint,
     OverviewResponse,
@@ -46,7 +47,7 @@ async def get_overview(range: str = Query("30d"), user: dict = Depends(get_curre
 
     rows = db.table("daily_metrics").select(
         "metric_date,steps_total,steps_7d_avg,workout_count,workout_minutes_total,"
-        "sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
+        "sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest,body_fat_pct"
     ).eq("user_id", user_id).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
 
     sleep_summary = get_sleep_summary(db, user_id, days)
@@ -61,6 +62,15 @@ async def get_overview(range: str = Query("30d"), user: dict = Depends(get_curre
     weight_summary = get_weight_summary(db, user_id, days)
     weight_latest = weight_summary["latest"]
     weight_change = weight_summary["change"]
+
+    # Latest body fat % and BMI (derived from weight + user height)
+    bf_latest = next((float(r["body_fat_pct"]) for r in reversed(rows) if r.get("body_fat_pct")), None)
+    user_row = db.table("users").select("height_cm").eq("id", user_id).maybe_single().execute()
+    height_cm = (user_row.data or {}).get("height_cm") if user_row else None
+    bmi_latest: float | None = None
+    if weight_latest and height_cm and float(height_cm) > 0:
+        h_m = float(height_cm) / 100
+        bmi_latest = round(float(weight_latest) / (h_m ** 2), 1)
 
     steps_total = sum(r.get("steps_total") or 0 for r in rows)
     steps_7d = next((float(r["steps_7d_avg"]) for r in reversed(rows) if r.get("steps_7d_avg")), 0.0)
@@ -81,6 +91,8 @@ async def get_overview(range: str = Query("30d"), user: dict = Depends(get_curre
         resting_hr_7d_avg=rhr_7d_avg,
         weight_latest=weight_latest,
         weight_change_30d=weight_change,
+        body_fat_pct_latest=bf_latest,
+        bmi_latest=bmi_latest,
         anomalies=[],
         correlations=[],
     )
@@ -234,16 +246,53 @@ async def get_sleep(range: str = Query("365d"), user: dict = Depends(get_current
 async def get_weight(range: str = Query("365d"), user: dict = Depends(get_current_user)):
     days = _parse_range(range)
     start_date, end_date = _date_range_bounds(days)
+    user_id = user["id"]
     db = get_db()
 
     rows = db.table("daily_metrics").select(
-        "metric_date,weight_latest,weight_7d_avg"
-    ).eq("user_id", user["id"]).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+        "metric_date,weight_latest,weight_7d_avg,body_fat_pct,body_fat_7d_avg"
+    ).eq("user_id", user_id).gte("metric_date", start_date).lte("metric_date", end_date).order("metric_date").execute().data or []
+
+    # BMI per day (requires height from users table)
+    user_row = db.table("users").select("height_cm").eq("id", user_id).maybe_single().execute()
+    height_cm = (user_row.data or {}).get("height_cm") if user_row else None
+    h_m = float(height_cm) / 100 if height_cm and float(height_cm) > 0 else None
 
     data = [DailyMetricPoint(date=r["metric_date"], value=r.get("weight_latest")) for r in rows]
     rolling_7d = [DailyMetricPoint(date=r["metric_date"], value=r.get("weight_7d_avg")) for r in rows]
+    body_fat = [
+        BodyFatPoint(
+            date=r["metric_date"],
+            body_fat_pct=r.get("body_fat_pct"),
+            body_fat_7d_avg=r.get("body_fat_7d_avg"),
+            bmi=round(float(r["weight_latest"]) / (h_m ** 2), 1)
+                if h_m and r.get("weight_latest") else None,
+        )
+        for r in rows
+    ]
 
-    return WeightResponse(range_days=days, data=data, rolling_7d=rolling_7d)
+    return WeightResponse(range_days=days, data=data, rolling_7d=rolling_7d, body_fat=body_fat)
+
+
+@router.get("/user/profile")
+async def get_user_profile(user: dict = Depends(get_current_user)):
+    db = get_db()
+    row = db.table("users").select("height_cm").eq("id", user["id"]).maybe_single().execute()
+    height_cm = (row.data or {}).get("height_cm") if row else None
+    return {"height_cm": float(height_cm) if height_cm else None}
+
+
+@router.put("/user/height")
+async def update_user_height(
+    height_cm: float = Body(..., embed=True),
+    user: dict = Depends(get_current_user),
+):
+    if height_cm <= 0 or height_cm > 300:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail="height_cm must be between 1 and 300")
+    db = get_db()
+    db.table("users").update({"height_cm": height_cm}).eq("id", user["id"]).execute()
+    return {"height_cm": height_cm}
 
 
 @router.get("/correlations", response_model=CorrelationsResponse)

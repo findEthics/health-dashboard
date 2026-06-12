@@ -1,0 +1,6 @@
+ALTER TABLE daily_metrics
+  ADD COLUMN IF NOT EXISTS body_fat_pct NUMERIC(5,2),
+  ADD COLUMN IF NOT EXISTS body_fat_7d_avg NUMERIC(5,2);
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS height_cm NUMERIC(5,1);

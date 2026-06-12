@@ -49,6 +49,7 @@ class SyncService:
                 (SyncService._fetch_and_store_sleep_sessions, "sleep"),
                 (SyncService._fetch_and_store_workout_sessions, "workouts"),
                 (SyncService._fetch_and_store_weight, "weight"),
+                (SyncService._fetch_and_store_body_fat, "body_fat"),
             ]:
                 try:
                     records += await _fetcher(db, client, user_id, start_date, end_date)
@@ -146,6 +147,7 @@ class SyncService:
                 (SyncService._fetch_and_store_sleep_sessions, "sleep"),
                 (SyncService._fetch_and_store_workout_sessions, "workouts"),
                 (SyncService._fetch_and_store_weight, "weight"),
+                (SyncService._fetch_and_store_body_fat, "body_fat"),
             ]:
                 try:
                     records += await _fetcher(db, client, user_id, start_date, end_date)
@@ -450,10 +452,48 @@ class SyncService:
 
         return records_upserted
     @staticmethod
+    async def _fetch_and_store_body_fat(db, client: GoogleHealthClient, user_id: str, start_date: str, end_date: str) -> int:
+        """Fetch body fat % readings, upsert to raw_health_events + daily_metrics."""
+        readings = await client.get_body_fat(start_date, end_date)
+        records_upserted = 0
+
+        for reading in readings:
+            date_str = reading.get("date", "")
+            body_fat_pct = reading.get("body_fat_pct")
+
+            if not date_str or body_fat_pct is None or body_fat_pct <= 0:
+                continue
+
+            payload = {"date": date_str, "body_fat_pct": body_fat_pct}
+            payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+            db.table("raw_health_events").upsert({
+                "user_id": user_id,
+                "source_system": "google_health",
+                "data_type": "body_fat",
+                "external_record_id": f"body_fat_{date_str}",
+                "start_time": f"{date_str}T00:00:00+00:00",
+                "end_time": f"{date_str}T23:59:59+00:00",
+                "payload_json": payload,
+                "hash": payload_hash,
+            }, on_conflict="user_id,data_type,external_record_id").execute()
+
+            db.table("daily_metrics").upsert({
+                "user_id": user_id,
+                "metric_date": date_str,
+                "body_fat_pct": body_fat_pct,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }, on_conflict="user_id,metric_date").execute()
+
+            records_upserted += 1
+
+        return records_upserted
+
+    @staticmethod
     async def _compute_rolling_averages(db, user_id: str) -> None:
-        """Recompute 7-day rolling averages for steps, sleep, and weight across all dates."""
+        """Recompute 7-day rolling averages for steps, sleep, weight, and body fat across all dates."""
         result = db.table("daily_metrics").select(
-            "metric_date,steps_total,sleep_minutes_total,weight_latest"
+            "metric_date,steps_total,sleep_minutes_total,weight_latest,body_fat_pct"
         ).eq("user_id", user_id).order("metric_date").execute()
 
         rows = result.data or []
@@ -466,6 +506,7 @@ class SyncService:
             steps_vals = [r["steps_total"] for r in window if r.get("steps_total") is not None]
             sleep_vals = [r["sleep_minutes_total"] for r in window if r.get("sleep_minutes_total") is not None]
             weight_vals = [r["weight_latest"] for r in window if r.get("weight_latest") is not None]
+            bf_vals = [r["body_fat_pct"] for r in window if r.get("body_fat_pct") is not None]
 
             update = {"updated_at": datetime.now(timezone.utc).isoformat()}
             if steps_vals:
@@ -474,6 +515,8 @@ class SyncService:
                 update["sleep_7d_avg"] = round(sum(sleep_vals) / len(sleep_vals), 1)
             if weight_vals:
                 update["weight_7d_avg"] = round(sum(weight_vals) / len(weight_vals), 2)
+            if bf_vals:
+                update["body_fat_7d_avg"] = round(sum(bf_vals) / len(bf_vals), 2)
 
             if len(update) > 1:
                 db.table("daily_metrics").update(update).eq("user_id", user_id).eq("metric_date", row["metric_date"]).execute()
@@ -558,6 +601,7 @@ class SyncService:
                     (SyncService._fetch_and_store_sleep_sessions, "sleep"),
                     (SyncService._fetch_and_store_workout_sessions, "workouts"),
                     (SyncService._fetch_and_store_weight, "weight"),
+                    (SyncService._fetch_and_store_body_fat, "body_fat"),
                 ]:
                     try:
                         records += await _fetcher(db, client, user_id, start_date, end_date)

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useWeightData } from '../hooks/useWeightData';
+import { useWeightData, BodyFatPoint } from '../hooks/useWeightData';
 import { LineChart } from '../components/charts/LineChart';
 import { BarChart } from '../components/charts/BarChart';
 import { ChartContainer } from '../components/shared/ChartContainer';
@@ -7,8 +7,32 @@ import { ExportButton } from '../components/shared/ExportButton';
 import { chartWithGridDefaults } from '../components/charts/chartDefaults';
 import { EChartsOption } from 'echarts';
 
+function bmiCategory(bmi: number): { label: string; color: string } {
+  if (bmi < 18.5) return { label: 'Underweight', color: 'text-amber-400' };
+  if (bmi < 25)   return { label: 'Normal',      color: 'text-teal-400' };
+  if (bmi < 30)   return { label: 'Overweight',  color: 'text-amber-400' };
+  return                  { label: 'Obese',       color: 'text-rose-400' };
+}
+
 export function WeightPage() {
   const weightQuery = useWeightData();
+
+  // Body fat & BMI KPI stats
+  const { currentBodyFat, currentBmi, bodyFatHasData } = useMemo(() => {
+    const bf: BodyFatPoint[] = weightQuery.data?.body_fat ?? [];
+    let latestBf: number | null = null;
+    let latestBmi: number | null = null;
+    for (let i = bf.length - 1; i >= 0; i--) {
+      if (latestBf === null && bf[i].body_fat_pct !== null) latestBf = bf[i].body_fat_pct;
+      if (latestBmi === null && bf[i].bmi !== null) latestBmi = bf[i].bmi;
+      if (latestBf !== null && latestBmi !== null) break;
+    }
+    return {
+      currentBodyFat: latestBf,
+      currentBmi: latestBmi,
+      bodyFatHasData: bf.some((p) => p.body_fat_pct !== null),
+    };
+  }, [weightQuery.data]);
 
   // Compute rate of change and KPI stats
   const { rocData, currentWeight, change30d, minWeight, maxWeight } = useMemo(() => {
@@ -192,8 +216,55 @@ export function WeightPage() {
     return option;
   }, [rocData]);
 
+  // Body fat % trend chart
+  const bodyFatChartOption = useMemo((): EChartsOption => {
+    const bf = weightQuery.data?.body_fat ?? [];
+    if (!bf.some((p) => p.body_fat_pct !== null)) return {};
+    const dates = bf.map((p) => p.date);
+    const raw = bf.map((p) => p.body_fat_pct ?? null);
+    const avg = bf.map((p) => p.body_fat_7d_avg ?? null);
+    const vals = raw.filter((v): v is number => v !== null);
+    const yMin = vals.length ? Math.floor(Math.min(...vals) - 1) : 0;
+    const yMax = vals.length ? Math.ceil(Math.max(...vals) + 1) : 50;
+    return {
+      ...chartWithGridDefaults,
+      xAxis: {
+        type: 'category', data: dates, boundaryGap: false,
+        axisLabel: { color: '#9ca3af' }, axisLine: { lineStyle: { color: '#374151' } },
+      },
+      yAxis: {
+        type: 'value', min: yMin, max: yMax,
+        axisLabel: { color: '#9ca3af', formatter: '{value}%' },
+        axisLine: { lineStyle: { color: '#374151' } },
+        splitLine: { lineStyle: { color: '#1f2937' } },
+      },
+      series: [
+        {
+          name: 'Body Fat %', type: 'scatter', data: raw, symbolSize: 6,
+          itemStyle: { color: '#a78bfa' },
+        },
+        {
+          name: '7-day Average', type: 'line', data: avg, smooth: true, showSymbol: false,
+          lineStyle: { color: '#f59e0b', width: 2 },
+        },
+      ],
+      tooltip: {
+        trigger: 'axis', backgroundColor: '#1f2937', borderColor: '#374151',
+        textStyle: { color: '#f3f4f6' },
+        formatter: (params: any) => {
+          if (!Array.isArray(params) || !params.length) return '';
+          const lines = params.filter((p: any) => p.value !== null).map((p: any) =>
+            `${p.marker}${p.seriesName}: ${p.value !== null ? p.value.toFixed(1) + '%' : '—'}`
+          );
+          return `${params[0].axisValue}<br/>${lines.join('<br/>')}`;
+        },
+      },
+    };
+  }, [weightQuery.data]);
+
   const isLoading = weightQuery.isLoading;
   const isError = weightQuery.isError;
+  const bmiInfo = currentBmi !== null ? bmiCategory(currentBmi) : null;
 
   return (
     <div className="p-6 space-y-6">
@@ -202,7 +273,7 @@ export function WeightPage() {
         <ExportButton metric="weight" range="365d" />
       </div>
 
-      {/* KPI Summary Cards */}
+      {/* KPI Summary Cards — Weight */}
       <div className="grid grid-cols-3 gap-4">
         {/* Current Weight */}
         <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -241,11 +312,56 @@ export function WeightPage() {
         </div>
       </div>
 
+      {/* KPI Summary Cards — Body Composition */}
+      <div className="grid grid-cols-2 gap-4">
+        {/* Body Fat % */}
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <p className="text-gray-400 text-sm mb-1">Body Fat %</p>
+          <p className="text-2xl font-bold text-violet-400">
+            {currentBodyFat !== null ? `${currentBodyFat.toFixed(1)}%` : '—'}
+          </p>
+          {!bodyFatHasData && (
+            <p className="text-xs text-gray-500 mt-1">Sync Renpho scale via Health Connect to see this</p>
+          )}
+        </div>
+
+        {/* BMI */}
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <p className="text-gray-400 text-sm mb-1">BMI</p>
+          {currentBmi !== null ? (
+            <div className="flex items-baseline gap-2">
+              <p className="text-2xl font-bold text-white">{currentBmi.toFixed(1)}</p>
+              {bmiInfo && (
+                <span className={`text-sm font-medium ${bmiInfo.color}`}>{bmiInfo.label}</span>
+              )}
+            </div>
+          ) : (
+            <>
+              <p className="text-2xl font-bold text-gray-500">—</p>
+              <p className="text-xs text-gray-500 mt-1">Enter your height in Settings to calculate BMI</p>
+            </>
+          )}
+        </div>
+      </div>
+
       {/* Weight Trend Chart */}
       <div>
         <h2 className="text-xl font-semibold text-white mb-4">Weight Trend</h2>
         <ChartContainer isLoading={isLoading} error={isError ? new Error('Failed to load') : null}>
           <LineChart option={weightChartOption} style={{ height: 300 }} />
+        </ChartContainer>
+      </div>
+
+      {/* Body Fat % Trend Chart */}
+      <div>
+        <h2 className="text-xl font-semibold text-white mb-4">Body Fat %</h2>
+        <ChartContainer
+          isLoading={isLoading}
+          error={isError ? new Error('Failed to load') : null}
+          isEmpty={!bodyFatHasData}
+          emptyMessage="No body fat data yet. Sync your Renpho scale via Google Health Connect."
+        >
+          <LineChart option={bodyFatChartOption} style={{ height: 260 }} />
         </ChartContainer>
       </div>
 

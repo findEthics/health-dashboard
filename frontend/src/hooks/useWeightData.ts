@@ -8,10 +8,18 @@ export interface DailyDataPoint {
   value: number
 }
 
+export interface BodyFatPoint {
+  date: string
+  body_fat_pct: number | null
+  body_fat_7d_avg: number | null
+  bmi: number | null
+}
+
 export interface WeightData {
   range_days: number
   data: DailyDataPoint[]
   rolling_7d: DailyDataPoint[]
+  body_fat: BodyFatPoint[]
 }
 
 export function useWeightData() {
