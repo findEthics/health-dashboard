@@ -59,12 +59,7 @@ export function HeartPage() {
                   color: '#ef4444',
                   width: 1.5,
                 },
-                label: {
-                  position: 'insideEndTop',
-                  formatter: '60 bpm threshold',
-                  color: '#ef4444',
-                  fontSize: 11,
-                },
+                label: { show: false },
               },
             ],
           },
