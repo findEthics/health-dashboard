@@ -28,7 +28,7 @@ export function HeartPage() {
         type: 'value',
         name: 'bpm',
         min: 40,
-        max: 100,
+        max: 70,
       },
       series: [
         {
@@ -47,27 +47,29 @@ export function HeartPage() {
           areaStyle: {
             color: 'rgba(20, 184, 166, 0.1)',
           },
+          markLine: {
+            silent: true,
+            symbol: ['none', 'none'],
+            data: [
+              {
+                yAxis: 60,
+                name: 'Threshold',
+                lineStyle: {
+                  type: 'solid',
+                  color: '#ef4444',
+                  width: 1.5,
+                },
+                label: {
+                  position: 'insideEndTop',
+                  formatter: '60 bpm threshold',
+                  color: '#ef4444',
+                  fontSize: 11,
+                },
+              },
+            ],
+          },
         },
       ],
-      markLine: {
-        data: [
-          {
-            yAxis: 60,
-            name: '60 bpm',
-            lineStyle: {
-              type: 'dashed',
-              color: '#888',
-              width: 1,
-            },
-            label: {
-              position: 'insideEndRight',
-              offset: [0, -10],
-              color: '#888',
-              fontSize: 12,
-            },
-          },
-        ],
-      },
       tooltip: {
         trigger: 'axis',
         formatter: (params: any) => {
@@ -95,7 +97,7 @@ export function HeartPage() {
         type: 'value',
         name: 'bpm',
         min: 40,
-        max: 150,
+        max: 170,
       },
       legend: {
         data: ['Avg HR', 'Max HR'],
