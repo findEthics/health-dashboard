@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWorkoutsData } from '../hooks/useWorkoutsData';
 import { LineChart } from '../components/charts/LineChart';
@@ -62,6 +62,7 @@ export function WorkoutsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<WorkoutForm>(blankForm);
   const [formError, setFormError] = useState<string | null>(null);
+  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
   function openAdd() {
     setEditingId(null);
@@ -340,7 +341,7 @@ export function WorkoutsPage() {
                 <th className="px-4 py-2 text-left">Date</th>
                 <th className="px-4 py-2 text-left">Activity</th>
                 <th className="px-4 py-2 text-right">Duration</th>
-                <th className="px-4 py-2 text-right w-16"></th>
+                <th className="hidden md:table-cell px-4 py-2 text-right w-16"></th>
               </tr>
             </thead>
           </table>
@@ -350,44 +351,75 @@ export function WorkoutsPage() {
                 {[...data.sessions]
                   .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime())
                   .map(session => (
-                    <tr
-                      key={session.id}
-                      className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors"
-                    >
-                      <td className="px-4 py-2 text-gray-300">
-                        {new Date(session.start_time).toLocaleDateString()}
-                      </td>
-                      <td className="px-4 py-2 text-gray-300">
-                        <span>{session.activity_name}</span>
-                        {session.id.startsWith('manual-') && (
-                          <span className="ml-2 text-xs text-teal-500">manual</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2 text-right text-gray-300">
-                        {session.duration_minutes} min
-                      </td>
-                      <td className="px-4 py-2 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => openEdit(session)}
-                            className="text-gray-600 hover:text-teal-400 transition-colors"
-                            title="Edit workout"
-                          >
-                            ✎
-                          </button>
+                    <React.Fragment key={session.id}>
+                      <tr
+                        className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors md:cursor-default cursor-pointer"
+                        onClick={() => setExpandedRowId(expandedRowId === session.id ? null : session.id)}
+                      >
+                        <td className="px-4 py-2 text-gray-300">
+                          {new Date(session.start_time).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-2 text-gray-300">
+                          <span>{session.activity_name}</span>
                           {session.id.startsWith('manual-') && (
-                            <button
-                              onClick={() => deleteMutation.mutate(session.id)}
-                              disabled={deleteMutation.isPending}
-                              className="text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
-                              title="Delete manual workout"
-                            >
-                              ✕
-                            </button>
+                            <span className="ml-2 text-xs text-teal-500">manual</span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                        <td className="px-4 py-2 text-right text-gray-300">
+                          {session.duration_minutes} min
+                        </td>
+                        <td className="hidden md:table-cell px-4 py-2 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={e => { e.stopPropagation(); openEdit(session); }}
+                              className="text-gray-600 hover:text-teal-400 transition-colors"
+                              title="Edit workout"
+                            >
+                              ✎
+                            </button>
+                            {session.id.startsWith('manual-') && (
+                              <button
+                                onClick={e => { e.stopPropagation(); deleteMutation.mutate(session.id); }}
+                                disabled={deleteMutation.isPending}
+                                className="text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
+                                title="Delete manual workout"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {expandedRowId === session.id && (
+                        <tr className="md:hidden bg-gray-800/60 border-b border-gray-700">
+                          <td colSpan={3} className="px-4 py-2">
+                            <div className="flex items-center gap-3">
+                              <button
+                                onClick={e => { e.stopPropagation(); setExpandedRowId(null); openEdit(session); }}
+                                className="flex items-center gap-1 text-sm text-teal-400 hover:text-teal-300 transition-colors"
+                              >
+                                ✎ Edit
+                              </button>
+                              {session.id.startsWith('manual-') && (
+                                <button
+                                  onClick={e => { e.stopPropagation(); setExpandedRowId(null); deleteMutation.mutate(session.id); }}
+                                  disabled={deleteMutation.isPending}
+                                  className="flex items-center gap-1 text-sm text-red-400 hover:text-red-300 transition-colors disabled:opacity-40"
+                                >
+                                  ✕ Delete
+                                </button>
+                              )}
+                              <button
+                                onClick={e => { e.stopPropagation(); setExpandedRowId(null); }}
+                                className="ml-auto text-xs text-gray-500 hover:text-gray-300 transition-colors"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   ))}
               </tbody>
             </table>
