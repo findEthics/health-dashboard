@@ -266,33 +266,32 @@ class GoogleHealthClient:
                     if not page_token:
                         break
 
-            # Fetch resting HR with date range filter
+            # Fetch resting HR — no server-side filter (interval.startTime filter is unsupported
+            # for this data type); filter by date client-side instead.
             try:
                 page_token = None
                 while True:
-                    params: dict = {
-                        "filter": (
-                            f'interval.startTime >= "{_to_rfc3339(start_date)}" '
-                            f'AND interval.startTime < "{_to_rfc3339(_next_date(end_date))}"'
-                        )
-                    }
+                    params: dict = {}
                     if page_token:
                         params["pageToken"] = page_token
                     resp = await _with_retry(lambda: client.get(resting_url, params=params, headers=self._headers))
                     data = resp.json()
+                    stop_paging = False
                     for pt in data.get("dataPoints", []):
                         rhr = pt.get("dailyRestingHeartRate", {})
                         date_obj = rhr.get("date", {})
                         if not date_obj:
                             continue
                         d = f"{date_obj.get('year', 0):04d}-{date_obj.get('month', 0):02d}-{date_obj.get('day', 0):02d}"
-                        if d < start_date or d > end_date:
+                        if d < start_date:
+                            stop_paging = True
+                            continue
+                        if d > end_date:
                             continue
                         bpm = float(rhr.get("beatsPerMinute", 0) or 0)
-                        if d:
-                            resting_by_date[d] = bpm
+                        resting_by_date[d] = bpm
                     page_token = data.get("nextPageToken")
-                    if not page_token:
+                    if not page_token or stop_paging:
                         break
             except Exception:
                 pass  # resting HR unavailable; rollup avg/max still returned
