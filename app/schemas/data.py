@@ -115,6 +115,18 @@ class WorkoutCreatedResponse(BaseModel):
     duration_minutes: float
 
 
+class UpdateWorkoutRequest(BaseModel):
+    activity_name: Optional[str] = None
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+
+    @validator("end_time")
+    def end_after_start(cls, v, values):
+        if v is not None and "start_time" in values and values["start_time"] is not None and v <= values["start_time"]:
+            raise ValueError("end_time must be after start_time")
+        return v
+
+
 class CorrelationsResponse(BaseModel):
     """Response model for correlations data."""
     range_days: int

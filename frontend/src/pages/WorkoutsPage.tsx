@@ -51,14 +51,40 @@ export function WorkoutsPage() {
   const { dateRange } = useUIStore();
   const queryClient = useQueryClient();
 
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState<WorkoutForm>({
+  const blankForm: WorkoutForm = {
     activity: ACTIVITIES[0],
     date: new Date().toISOString().slice(0, 10),
     startTime: '09:00',
     endTime: '09:30',
-  });
+  };
+
+  const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<WorkoutForm>(blankForm);
   const [formError, setFormError] = useState<string | null>(null);
+
+  function openAdd() {
+    setEditingId(null);
+    setForm(blankForm);
+    setFormError(null);
+    setShowModal(true);
+  }
+
+  function openEdit(session: { id: string; activity_name: string; start_time: string; end_time: string }) {
+    const start = new Date(session.start_time);
+    const end = new Date(session.end_time);
+    // Normalise activity to known list or keep as-is for freeform
+    const activity = ACTIVITIES.includes(session.activity_name) ? session.activity_name : session.activity_name;
+    setEditingId(session.id);
+    setForm({
+      activity,
+      date: start.toLocaleDateString('en-CA'),
+      startTime: start.toTimeString().slice(0, 5),
+      endTime: end.toTimeString().slice(0, 5),
+    });
+    setFormError(null);
+    setShowModal(true);
+  }
 
   const addMutation = useMutation({
     mutationFn: async (f: WorkoutForm) => {
@@ -75,7 +101,6 @@ export function WorkoutsPage() {
       queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
       setShowModal(false);
       setFormError(null);
-      setForm({ activity: ACTIVITIES[0], date: new Date().toISOString().slice(0, 10), startTime: '09:00', endTime: '09:30' });
     },
     onError: (err: any) => {
       const detail = err?.response?.data?.detail;
@@ -83,9 +108,32 @@ export function WorkoutsPage() {
     },
   });
 
+  const editMutation = useMutation({
+    mutationFn: async ({ id, f }: { id: string; f: WorkoutForm }) => {
+      const start = new Date(`${f.date}T${f.startTime}`).toISOString();
+      const end = new Date(`${f.date}T${f.endTime}`).toISOString();
+      const res = await api.patch(`/workouts/${encodeURIComponent(id)}`, {
+        activity_name: f.activity,
+        start_time: start,
+        end_time: end,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
+      setShowModal(false);
+      setFormError(null);
+      setEditingId(null);
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail;
+      setFormError(typeof detail === 'string' ? detail : 'Failed to update workout.');
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: async (sourceId: string) => {
-      await api.delete(`/workouts/${sourceId}`);
+      await api.delete(`/workouts/${encodeURIComponent(sourceId)}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
@@ -94,6 +142,7 @@ export function WorkoutsPage() {
 
   const duration = computedDuration(form);
   const isFormValid = !!form.date && !!form.startTime && !!form.endTime && duration !== null;
+  const isMutating = addMutation.isPending || editMutation.isPending;
 
   // Weekly load line chart
   const weeklyLoadOption = useMemo<EChartsOption>(() => {
@@ -251,7 +300,7 @@ export function WorkoutsPage() {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => { setShowModal(true); setFormError(null); }}
+            onClick={openAdd}
             className="px-3 py-1.5 text-sm bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors"
           >
             + Add Workout
@@ -291,7 +340,7 @@ export function WorkoutsPage() {
                 <th className="px-4 py-2 text-left">Date</th>
                 <th className="px-4 py-2 text-left">Activity</th>
                 <th className="px-4 py-2 text-right">Duration</th>
-                <th className="px-4 py-2 text-right w-10"></th>
+                <th className="px-4 py-2 text-right w-16"></th>
               </tr>
             </thead>
           </table>
@@ -318,16 +367,25 @@ export function WorkoutsPage() {
                         {session.duration_minutes} min
                       </td>
                       <td className="px-4 py-2 text-right">
-                        {session.id.startsWith('manual-') && (
+                        <div className="flex items-center justify-end gap-2">
                           <button
-                            onClick={() => deleteMutation.mutate(session.id)}
-                            disabled={deleteMutation.isPending}
-                            className="text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
-                            title="Delete manual workout"
+                            onClick={() => openEdit(session)}
+                            className="text-gray-600 hover:text-teal-400 transition-colors"
+                            title="Edit workout"
                           >
-                            ✕
+                            ✎
                           </button>
-                        )}
+                          {session.id.startsWith('manual-') && (
+                            <button
+                              onClick={() => deleteMutation.mutate(session.id)}
+                              disabled={deleteMutation.isPending}
+                              className="text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
+                              title="Delete manual workout"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -337,11 +395,13 @@ export function WorkoutsPage() {
         </div>
       </div>
 
-      {/* Add Workout Modal */}
+      {/* Add / Edit Workout Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
           <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-md shadow-2xl">
-            <h3 className="text-lg font-semibold text-white mb-4">Log a Workout</h3>
+            <h3 className="text-lg font-semibold text-white mb-4">
+              {editingId ? 'Edit Workout' : 'Log a Workout'}
+            </h3>
 
             <div className="space-y-3">
               <div>
@@ -351,7 +411,7 @@ export function WorkoutsPage() {
                   onChange={e => setForm(f => ({ ...f, activity: e.target.value }))}
                   className="w-full bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-gray-100 text-sm focus:outline-none focus:border-teal-500"
                 >
-                  {ACTIVITIES.map(a => (
+                  {(ACTIVITIES.includes(form.activity) ? ACTIVITIES : [form.activity, ...ACTIVITIES]).map(a => (
                     <option key={a} value={a}>{a}</option>
                   ))}
                 </select>
@@ -402,17 +462,23 @@ export function WorkoutsPage() {
 
             <div className="mt-5 flex gap-3 justify-end">
               <button
-                onClick={() => { setShowModal(false); setFormError(null); }}
+                onClick={() => { setShowModal(false); setFormError(null); setEditingId(null); }}
                 className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
               >
                 Cancel
               </button>
               <button
-                onClick={() => addMutation.mutate(form)}
-                disabled={!isFormValid || addMutation.isPending}
+                onClick={() => {
+                  if (editingId) {
+                    editMutation.mutate({ id: editingId, f: form });
+                  } else {
+                    addMutation.mutate(form);
+                  }
+                }}
+                disabled={!isFormValid || isMutating}
                 className="px-4 py-2 text-sm bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {addMutation.isPending ? 'Saving…' : 'Save Workout'}
+                {isMutating ? 'Saving…' : editingId ? 'Save Changes' : 'Save Workout'}
               </button>
             </div>
           </div>

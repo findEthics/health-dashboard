@@ -25,6 +25,7 @@ from app.schemas.data import (
     CorrelationsResponse,
     CreateWorkoutRequest,
     WorkoutCreatedResponse,
+    UpdateWorkoutRequest,
 )
 
 router = APIRouter(prefix="/api", tags=["data"])
@@ -253,7 +254,54 @@ async def create_workout(body: CreateWorkoutRequest, user: dict = Depends(get_cu
     )
 
 
-@router.delete("/workouts/{source_id}", status_code=204)
+@router.patch("/workouts/{source_id:path}", status_code=200)
+async def update_workout(source_id: str, body: UpdateWorkoutRequest, user: dict = Depends(get_current_user)):
+    db = get_db()
+    rows = db.table("sessions").select(
+        "source_id,title,start_time,end_time,duration_minutes,summary_json"
+    ).eq("user_id", user["id"]).eq("source_id", source_id).eq("session_type", "workout").execute().data or []
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="Workout not found.")
+
+    row = rows[0]
+    updates: dict = {}
+
+    activity_name = body.activity_name.title() if body.activity_name else None
+    if activity_name:
+        updates["title"] = activity_name
+        summary = dict(row.get("summary_json") or {})
+        summary["activity_name"] = activity_name
+        updates["summary_json"] = summary
+
+    new_start = body.start_time or datetime.fromisoformat(row["start_time"].replace("Z", "+00:00"))
+    new_end = body.end_time or datetime.fromisoformat(row["end_time"].replace("Z", "+00:00"))
+
+    if body.start_time:
+        updates["start_time"] = body.start_time.isoformat()
+    if body.end_time:
+        updates["end_time"] = body.end_time.isoformat()
+    if body.start_time or body.end_time:
+        updates["duration_minutes"] = round((new_end - new_start).total_seconds() / 60, 1)
+
+    if updates:
+        db.table("sessions").update(updates).eq("user_id", user["id"]).eq("source_id", source_id).execute()
+
+    updated = db.table("sessions").select(
+        "source_id,title,start_time,end_time,duration_minutes,summary_json"
+    ).eq("user_id", user["id"]).eq("source_id", source_id).execute().data[0]
+
+    return {
+        "id": updated["source_id"],
+        "title": updated["title"],
+        "activity_name": ((updated.get("summary_json") or {}).get("activity_name", updated["title"]) or "").title(),
+        "start_time": updated["start_time"],
+        "end_time": updated["end_time"],
+        "duration_minutes": updated["duration_minutes"],
+    }
+
+
+@router.delete("/workouts/{source_id:path}", status_code=204)
 async def delete_workout(source_id: str, user: dict = Depends(get_current_user)):
     if not source_id.startswith("manual-"):
         raise HTTPException(status_code=403, detail="Only manually logged workouts can be deleted.")
