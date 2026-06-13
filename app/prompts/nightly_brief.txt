@@ -1,3 +1,4 @@
+
 Mode: Nightly Brief
 Today is {date}, {day_of_week}. User timezone: {timezone}.
 

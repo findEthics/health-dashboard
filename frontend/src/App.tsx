@@ -10,6 +10,8 @@ import { SleepPage } from './pages/SleepPage'
 import { HeartPage } from './pages/HeartPage'
 import { WeightPage } from './pages/WeightPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { ProfileSettingsPage } from './pages/ProfileSettingsPage'
+import { MemoriesPage } from './pages/MemoriesPage'
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
 
@@ -29,6 +31,8 @@ export default function App() {
             <Route path="heart" element={<HeartPage />} />
             <Route path="weight" element={<WeightPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="profile" element={<ProfileSettingsPage />} />
+            <Route path="memories" element={<MemoriesPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

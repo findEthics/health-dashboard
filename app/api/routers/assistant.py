@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from datetime import datetime, timezone, date, timedelta
+import asyncio
 import uuid
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ from app.schemas.assistant import (
     AssistantResponse,
 )
 from app.services.assistant_context_builder import build_context
+from app.services.embedding_service import generate_embedding
 from app.services.assistant_provider import get_provider
 from app.services.guardrails import check_input, check_output
 
@@ -33,7 +35,19 @@ Hard rules:
 - No greetings, no sign-offs, no filler phrases
 - If days_with_data is significantly less than days_requested, add one sentence noting the data gap (e.g. "Note: only N of M days had complete data, so trends are provisional")
 - Every claim must be traceable to a specific metric in the provided health context
-- End with a "Based on:" line listing the time range and metrics used"""
+- End with a "Based on:" line listing the time range and metrics used
+
+USER CONTEXT (use this to personalise suggestions):
+- If user_profile.weekly_schedule is set, note whether today matched the plan
+- If user_profile.short_term_goals is non-empty, reference progress toward the nearest goal
+- If user_profile.sleep_goal_hours is set, compare tonight's recommended bedtime to the sleep goal
+- If user_profile.bedtime is set, use it in the wind-down recommendation
+- If user_profile is empty, proceed without personalisation
+
+USER MEMORIES (remembered facts from past conversations):
+- health_context.user_memories is a list of facts the user has shared previously
+- If non-empty, weave relevant memories naturally into the brief (e.g. known injuries, preferences, lifestyle context)
+- Do not recite the memory list verbatim; use memories only to enrich personalisation"""
 
 MORNING_BRIEF_SYSTEM = """You are a personal wellness analytics coach delivering a concise morning brief.
 
@@ -54,7 +68,19 @@ Hard rules:
 - No greetings, no sign-offs, no filler phrases
 - If days_with_data is significantly less than days_requested, add one sentence noting the data gap (e.g. "Note: only N of M days had complete data, so trends are provisional")
 - Every claim must be traceable to a specific metric in the provided health context
-- End with a "Based on:" line listing the time range and metrics used"""
+- End with a "Based on:" line listing the time range and metrics used
+
+USER CONTEXT (use this to personalise suggestions):
+- If user_profile.weekly_schedule is set, reference today's planned activity level
+- If user_profile.short_term_goals is non-empty, tie at least one observation to the user's nearest goal
+- If user_profile.sleep_goal_hours is set, compare last night's sleep to it
+- If user_profile.wake_time is set, factor it into readiness commentary
+- If user_profile is empty, proceed without personalisation
+
+USER MEMORIES (remembered facts from past conversations):
+- health_context.user_memories is a list of facts the user has shared previously
+- If non-empty, weave relevant memories naturally into the brief (e.g. known injuries, preferences, lifestyle context)
+- Do not recite the memory list verbatim; use memories only to enrich personalisation"""
 
 
 def _load_prompt(name: str) -> str:
@@ -123,6 +149,53 @@ async def _run_assistant(
     )
 
 
+MEMORY_EXTRACTION_SYSTEM = """You are a memory extraction assistant. Given a user's chat message and an AI assistant's reply, extract any concrete, reusable facts about the user worth remembering for future personalisation.
+
+Rules:
+- Only extract facts explicitly stated or clearly implied by the USER message (not assistant assumptions)
+- Valid facts: injuries, health conditions, lifestyle details, preferences, named goals, schedule constraints
+- Each fact must be a single self-contained sentence
+- Assign one category per fact: injury | goal | preference | lifestyle | schedule | other
+- Output JSON array only, no prose: [{"content": "...", "category": "..."}]
+- If no memorable facts, output: []"""
+
+
+async def _extract_and_save_memories(user_id: str, user_message: str, assistant_reply: str, db) -> None:
+    try:
+        provider = get_provider()
+        result = await provider.generate(
+            system_prompt=MEMORY_EXTRACTION_SYSTEM,
+            user_message=f"User: {user_message}\n\nAssistant: {assistant_reply}",
+            context={},
+            max_tokens=400,
+        )
+        raw = result["output"].strip()
+        # Strip markdown code fences if present
+        if raw.startswith("```"):
+            raw = raw.split("```")[1]
+            if raw.startswith("json"):
+                raw = raw[4:]
+        facts = json.loads(raw)
+        if not isinstance(facts, list) or not facts:
+            return
+        rows = [
+            {"user_id": user_id, "content": f["content"], "category": f.get("category", "other"), "source": "chat"}
+            for f in facts
+            if isinstance(f, dict) and f.get("content")
+        ]
+        if rows:
+            embeddings = await asyncio.gather(
+                *[generate_embedding(r["content"]) for r in rows],
+                return_exceptions=True,
+            )
+            for row, emb in zip(rows, embeddings):
+                if isinstance(emb, list):
+                    row["embedding"] = emb
+            db.table("user_memories").insert(rows).execute()
+    except Exception:
+        pass  # non-fatal
+
+
 @router.post("/chat", response_model=AssistantResponse)
 async def chat(body: AssistantChatRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Chat with health insights assistant about recent data."""
@@ -149,15 +222,26 @@ async def chat(body: AssistantChatRequest, user: dict = Depends(get_current_user
         range_end=range_end,
     )
 
-    return await _run_assistant(
+    system_prompt += (
+        "\n\nUSER CONTEXT: If health_context contains user_profile data (schedule, goals, sleep preferences), "
+        "reference it when relevant to the user's question."
+        "\n\nUSER MEMORIES: health_context.user_memories contains facts remembered from past conversations. "
+        "Weave relevant memories naturally into your answer without listing them verbatim."
+    )
+
+    response = await _run_assistant(
         user_id=user["id"],
         run_type="chat_reply",
         mode="chat_reply",
         system_prompt=system_prompt,
         user_message=body.message,
-        params={"context_range_days": body.context_range_days},
+        params={"context_range_days": body.context_range_days, "user_message": body.message},
         db=db,
     )
+
+    asyncio.create_task(_extract_and_save_memories(user["id"], body.message, response.output, db))
+
+    return response
 
 
 @router.post("/morning-brief", response_model=AssistantResponse)

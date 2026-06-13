@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from supabase import Client
+from app.services.embedding_service import generate_embedding
 from app.services.data_queries import (
     get_sleep_summary,
     get_steps_summary,
@@ -44,6 +45,20 @@ async def build_context(user_id: str, mode: str, params: dict, db: Client) -> di
         start = params.get("start", (now - timedelta(days=30)).date().isoformat())
         end = params.get("end", now.date().isoformat())
         context["windows"]["context_range"] = _get_range_summary(db, user_id, start, end)
+
+    # Inject user profile (schedule + goals) if present
+    context["user_profile"] = _get_user_profile(db, user_id)
+
+    # Inject remembered facts from past chat sessions (semantic search when query available)
+    if mode in ("morning_brief", "chat_reply", "nightly_brief"):
+        _semantic_queries = {
+            "morning_brief": "morning energy goals health habits",
+            "nightly_brief": "sleep workout recovery daily summary",
+            "chat_reply": params.get("user_message"),
+        }
+        context["user_memories"] = await _get_user_memories(
+            db, user_id, query=_semantic_queries.get(mode)
+        )
 
     return context
 
@@ -159,3 +174,39 @@ def _get_range_summary(db: Client, user_id: str, start: str, end: str) -> dict:
         "sleep_hours": _stats([r.get("sleep_minutes_total", 0) / 60 for r in rows if r.get("sleep_minutes_total")]),
         "resting_hr": _stats([r.get("resting_heart_rate_avg") for r in rows]),
     }
+
+
+async def _get_user_memories(db: Client, user_id: str, query: str | None = None) -> list:
+    if query:
+        try:
+            embedding = await generate_embedding(query)
+            if embedding:
+                result = db.rpc("search_user_memories", {
+                    "p_user_id": user_id,
+                    "p_embedding": embedding,
+                    "p_limit": 10,
+                }).execute()
+                if result.data:
+                    return result.data
+        except Exception:
+            pass
+    # Recency fallback
+    try:
+        result = db.table("user_memories").select(
+            "id,content,category,created_at"
+        ).eq("user_id", user_id).order("created_at", desc=True).limit(20).execute()
+        return result.data or []
+    except Exception:
+        return []
+
+
+def _get_user_profile(db: Client, user_id: str) -> dict:
+    try:
+        result = db.table("user_profiles").select(
+            "weekly_schedule,short_term_goals,long_term_goals,sleep_goal_hours,wake_time,bedtime"
+        ).eq("user_id", user_id).maybe_single().execute()
+        if result is None or result.data is None:
+            return {}
+        return result.data
+    except Exception:
+        return {}

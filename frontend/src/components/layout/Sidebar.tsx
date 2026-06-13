@@ -9,6 +9,8 @@ const nav = [
   { label: 'Sleep', to: '/dashboard/sleep' },
   { label: 'Heart', to: '/dashboard/heart' },
   { label: 'Weight', to: '/dashboard/weight' },
+  { label: 'Profile', to: '/dashboard/profile' },
+  { label: 'Memories', to: '/dashboard/memories' },
   { label: 'Settings', to: '/dashboard/settings' },
 ]
 
