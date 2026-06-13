@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWorkoutsData } from '../hooks/useWorkoutsData';
 import { LineChart } from '../components/charts/LineChart';
 import { DonutChart } from '../components/charts/DonutChart';
@@ -6,16 +7,99 @@ import { BarChart } from '../components/charts/BarChart';
 import { ChartContainer } from '../components/shared/ChartContainer';
 import { ExportButton } from '../components/shared/ExportButton';
 import { chartWithGridDefaults, pieDefaults } from '../components/charts/chartDefaults';
+import { keys } from '../lib/queryKeys';
+import { useUIStore } from '../store/uiStore';
+import api from '../lib/api';
 import type { EChartsOption } from 'echarts';
+
+const ACTIVITIES = [
+  'Running',
+  'Walking',
+  'Cycling',
+  'Swimming',
+  'Strength Training',
+  'Yoga',
+  'Pilates',
+  'HIIT',
+  'Beach Volleyball',
+  'Basketball',
+  'Football',
+  'Tennis',
+  'Hiking',
+  'Rowing',
+  'Jump Rope',
+  'Other',
+];
+
+interface WorkoutForm {
+  activity: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+}
+
+function computedDuration(form: WorkoutForm): number | null {
+  if (!form.date || !form.startTime || !form.endTime) return null;
+  const start = new Date(`${form.date}T${form.startTime}`);
+  const end = new Date(`${form.date}T${form.endTime}`);
+  const mins = (end.getTime() - start.getTime()) / 60000;
+  return mins > 0 ? Math.round(mins) : null;
+}
 
 export function WorkoutsPage() {
   const { data, isLoading, error } = useWorkoutsData();
+  const { dateRange } = useUIStore();
+  const queryClient = useQueryClient();
+
+  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useState<WorkoutForm>({
+    activity: ACTIVITIES[0],
+    date: new Date().toISOString().slice(0, 10),
+    startTime: '09:00',
+    endTime: '09:30',
+  });
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const addMutation = useMutation({
+    mutationFn: async (f: WorkoutForm) => {
+      const start = new Date(`${f.date}T${f.startTime}`).toISOString();
+      const end = new Date(`${f.date}T${f.endTime}`).toISOString();
+      const res = await api.post('/workouts', {
+        activity_name: f.activity,
+        start_time: start,
+        end_time: end,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
+      setShowModal(false);
+      setFormError(null);
+      setForm({ activity: ACTIVITIES[0], date: new Date().toISOString().slice(0, 10), startTime: '09:00', endTime: '09:30' });
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail;
+      setFormError(typeof detail === 'string' ? detail : 'Failed to add workout.');
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (sourceId: string) => {
+      await api.delete(`/workouts/${sourceId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
+    },
+  });
+
+  const duration = computedDuration(form);
+  const isFormValid = !!form.date && !!form.startTime && !!form.endTime && duration !== null;
 
   // Weekly load line chart
   const weeklyLoadOption = useMemo<EChartsOption>(() => {
     if (!data?.weekly_load) return {};
 
-    const weeks = data.weekly_load.map(item => item.week.split('-')[1]); // Extract "W01" from "2025-W01"
+    const weeks = data.weekly_load.map(item => item.week.split('-')[1]);
     const minutes = data.weekly_load.map(item => item.minutes);
 
     return {
@@ -165,7 +249,15 @@ export function WorkoutsPage() {
           <h1 className="text-2xl font-bold text-white mb-2">Workouts</h1>
           <p className="text-gray-500">Last {data.range_days} days</p>
         </div>
-        <ExportButton metric="workouts" range="365d" />
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => { setShowModal(true); setFormError(null); }}
+            className="px-3 py-1.5 text-sm bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors"
+          >
+            + Add Workout
+          </button>
+          <ExportButton metric="workouts" range="365d" />
+        </div>
       </div>
 
       {/* Section 1: Weekly Load Line Chart */}
@@ -199,6 +291,7 @@ export function WorkoutsPage() {
                 <th className="px-4 py-2 text-left">Date</th>
                 <th className="px-4 py-2 text-left">Activity</th>
                 <th className="px-4 py-2 text-right">Duration</th>
+                <th className="px-4 py-2 text-right w-10"></th>
               </tr>
             </thead>
           </table>
@@ -215,9 +308,26 @@ export function WorkoutsPage() {
                       <td className="px-4 py-2 text-gray-300">
                         {new Date(session.start_time).toLocaleDateString()}
                       </td>
-                      <td className="px-4 py-2 text-gray-300">{session.activity_name}</td>
+                      <td className="px-4 py-2 text-gray-300">
+                        <span>{session.activity_name}</span>
+                        {session.id.startsWith('manual-') && (
+                          <span className="ml-2 text-xs text-teal-500">manual</span>
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-right text-gray-300">
                         {session.duration_minutes} min
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        {session.id.startsWith('manual-') && (
+                          <button
+                            onClick={() => deleteMutation.mutate(session.id)}
+                            disabled={deleteMutation.isPending}
+                            className="text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
+                            title="Delete manual workout"
+                          >
+                            ✕
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -226,6 +336,88 @@ export function WorkoutsPage() {
           </div>
         </div>
       </div>
+
+      {/* Add Workout Modal */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-md shadow-2xl">
+            <h3 className="text-lg font-semibold text-white mb-4">Log a Workout</h3>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Activity</label>
+                <select
+                  value={form.activity}
+                  onChange={e => setForm(f => ({ ...f, activity: e.target.value }))}
+                  className="w-full bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-gray-100 text-sm focus:outline-none focus:border-teal-500"
+                >
+                  {ACTIVITIES.map(a => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Date</label>
+                <input
+                  type="date"
+                  value={form.date}
+                  onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
+                  className="w-full bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-gray-100 text-sm focus:outline-none focus:border-teal-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm text-gray-400 mb-1">Start time</label>
+                  <input
+                    type="time"
+                    value={form.startTime}
+                    onChange={e => setForm(f => ({ ...f, startTime: e.target.value }))}
+                    className="w-full bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-gray-100 text-sm focus:outline-none focus:border-teal-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm text-gray-400 mb-1">End time</label>
+                  <input
+                    type="time"
+                    value={form.endTime}
+                    onChange={e => setForm(f => ({ ...f, endTime: e.target.value }))}
+                    className="w-full bg-gray-800 border border-gray-700 rounded-md px-3 py-2 text-gray-100 text-sm focus:outline-none focus:border-teal-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Duration</label>
+                <div className="w-full bg-gray-800/50 border border-gray-700 rounded-md px-3 py-2 text-sm text-gray-400">
+                  {duration !== null ? `${duration} min` : '—'}
+                </div>
+              </div>
+            </div>
+
+            {formError && (
+              <p className="mt-3 text-sm text-red-400">{formError}</p>
+            )}
+
+            <div className="mt-5 flex gap-3 justify-end">
+              <button
+                onClick={() => { setShowModal(false); setFormError(null); }}
+                className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => addMutation.mutate(form)}
+                disabled={!isFormValid || addMutation.isPending}
+                className="px-4 py-2 text-sm bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {addMutation.isPending ? 'Saving…' : 'Save Workout'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

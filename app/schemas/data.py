@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, validator
 from typing import Optional, List
 from datetime import datetime
 
@@ -92,6 +92,27 @@ class WeightResponse(BaseModel):
     data: List[DailyMetricPoint]
     rolling_7d: List[DailyMetricPoint]
     body_fat: List[BodyFatPoint] = []
+
+
+class CreateWorkoutRequest(BaseModel):
+    activity_name: str
+    start_time: datetime
+    end_time: datetime
+
+    @validator("end_time")
+    def end_after_start(cls, v, values):
+        if "start_time" in values and v <= values["start_time"]:
+            raise ValueError("end_time must be after start_time")
+        return v
+
+
+class WorkoutCreatedResponse(BaseModel):
+    id: str
+    source_id: str
+    activity_name: str
+    start_time: datetime
+    end_time: datetime
+    duration_minutes: float
 
 
 class CorrelationsResponse(BaseModel):

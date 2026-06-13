@@ -1,7 +1,8 @@
+import uuid
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, Query, Body
+from fastapi import APIRouter, Depends, Query, Body, HTTPException, Response
 from app.api.deps import get_current_user, get_db
 from app.services.data_queries import (
     get_sleep_summary,
@@ -22,6 +23,8 @@ from app.schemas.data import (
     SleepResponse,
     WeightResponse,
     CorrelationsResponse,
+    CreateWorkoutRequest,
+    WorkoutCreatedResponse,
 )
 
 router = APIRouter(prefix="/api", tags=["data"])
@@ -187,7 +190,7 @@ async def get_workouts(range: str = Query("365d"), user: dict = Depends(get_curr
             "start_time": r["start_time"],
             "end_time": r["end_time"],
             "duration_minutes": r["duration_minutes"],
-            "activity_name": (r.get("summary_json") or {}).get("activity_name", r["title"]),
+            "activity_name": ((r.get("summary_json") or {}).get("activity_name", r["title"]) or "").title(),
         }
         for r in rows
     ]
@@ -204,6 +207,59 @@ async def get_workouts(range: str = Query("365d"), user: dict = Depends(get_curr
     type_distribution = [{"activity": k, "count": v} for k, v in sorted(type_counts.items(), key=lambda x: -x[1])]
 
     return WorkoutsResponse(range_days=days, sessions=sessions, weekly_load=weekly_load, type_distribution=type_distribution)
+
+
+@router.post("/workouts", response_model=WorkoutCreatedResponse, status_code=201)
+async def create_workout(body: CreateWorkoutRequest, user: dict = Depends(get_current_user)):
+    db = get_db()
+    user_id = user["id"]
+
+    new_start = body.start_time.isoformat()
+    new_end = body.end_time.isoformat()
+
+    overlapping = db.table("sessions").select("source_id").eq(
+        "user_id", user_id
+    ).eq("session_type", "workout").not_.like("source_id", "manual-%").lt(
+        "start_time", new_end
+    ).gt("end_time", new_start).execute().data or []
+
+    if overlapping:
+        raise HTTPException(
+            status_code=409,
+            detail="A synced workout already covers this time window. Delete the overlap or adjust the times.",
+        )
+
+    source_id = f"manual-{uuid.uuid4()}"
+    duration_minutes = (body.end_time - body.start_time).total_seconds() / 60
+
+    db.table("sessions").insert({
+        "user_id": user_id,
+        "source_id": source_id,
+        "session_type": "workout",
+        "title": body.activity_name,
+        "start_time": new_start,
+        "end_time": new_end,
+        "duration_minutes": round(duration_minutes, 1),
+        "summary_json": {"activity_name": body.activity_name},
+    }).execute()
+
+    return WorkoutCreatedResponse(
+        id=source_id,
+        source_id=source_id,
+        activity_name=body.activity_name,
+        start_time=body.start_time,
+        end_time=body.end_time,
+        duration_minutes=round(duration_minutes, 1),
+    )
+
+
+@router.delete("/workouts/{source_id}", status_code=204)
+async def delete_workout(source_id: str, user: dict = Depends(get_current_user)):
+    if not source_id.startswith("manual-"):
+        raise HTTPException(status_code=403, detail="Only manually logged workouts can be deleted.")
+    db = get_db()
+    db.table("sessions").delete().eq("user_id", user["id"]).eq("source_id", source_id).execute()
+    return Response(status_code=204)
 
 
 @router.get("/sleep", response_model=SleepResponse)
