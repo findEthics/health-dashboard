@@ -76,7 +76,7 @@ export function TopBar() {
         </button>
         <button
           onClick={() => setShowAddWorkout(true)}
-          className="text-xs text-brand-500 hover:text-brand-400 transition-colors"
+          className="bg-brand-500 hover:bg-brand-600 text-white text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
         >
           + Workout
         </button>
