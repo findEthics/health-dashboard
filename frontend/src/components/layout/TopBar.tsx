@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useUIStore } from '../../store/uiStore'
 import { useSyncStatus } from '../../hooks/useSyncStatus'
+import { AddWorkoutModal } from '../shared/AddWorkoutModal'
 import api from '../../lib/api'
 import { keys } from '../../lib/queryKeys'
 
@@ -10,6 +12,7 @@ export function TopBar() {
   const { dateRange, setDateRange, toggleSidebarMobile } = useUIStore()
   const { data: sync } = useSyncStatus()
   const qc = useQueryClient()
+  const [showAddWorkout, setShowAddWorkout] = useState(false)
 
   const syncMutation = useMutation({
     mutationFn: () => api.post('/sync/run'),
@@ -72,12 +75,19 @@ export function TopBar() {
           {syncMutation.isPending ? 'Syncing…' : 'Sync'}
         </button>
         <button
+          onClick={() => setShowAddWorkout(true)}
+          className="text-xs text-brand-500 hover:text-brand-400 transition-colors"
+        >
+          + Workout
+        </button>
+        <button
           onClick={handleDisconnect}
           className="text-xs text-red-400 hover:text-red-300"
         >
           Disconnect
         </button>
       </div>
+      {showAddWorkout && <AddWorkoutModal onClose={() => setShowAddWorkout(false)} />}
     </header>
   )
 }

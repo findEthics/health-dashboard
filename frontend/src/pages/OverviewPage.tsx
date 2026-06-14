@@ -1,13 +1,10 @@
-import { useState } from 'react'
 import { useOverviewData } from '../hooks/useOverviewData'
 import { KPICard } from '../components/cards/KPICard'
 import { ChartContainer } from '../components/shared/ChartContainer'
 import { AssistantSection } from '../components/sections/AssistantSection'
-import { AddWorkoutModal } from '../components/shared/AddWorkoutModal'
 
 export function OverviewPage() {
   const { data, isLoading, error } = useOverviewData()
-  const [showAddWorkout, setShowAddWorkout] = useState(false)
 
   const getTrendSteps = () => {
     if (!data?.steps_7d_avg || !data?.steps_30d_avg) return undefined
@@ -37,16 +34,6 @@ export function OverviewPage() {
 
   const content = (
     <div className="p-4 md:p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div />
-        <button
-          onClick={() => setShowAddWorkout(true)}
-          className="bg-brand-500 hover:bg-brand-600 text-white text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
-        >
-          + Add Workout
-        </button>
-      </div>
-
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 md:gap-4">
         <KPICard
           label="Steps"
@@ -103,10 +90,6 @@ export function OverviewPage() {
       )}
 
       <AssistantSection />
-
-      {showAddWorkout && (
-        <AddWorkoutModal onClose={() => setShowAddWorkout(false)} />
-      )}
     </div>
   )
 
