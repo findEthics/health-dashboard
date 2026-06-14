@@ -82,7 +82,6 @@ export function WorkoutsPage() {
       endTime: end.toTimeString().slice(0, 5),
     });
     setFormError(null);
-    setShowModal(true);
   }
 
   const editMutation = useMutation({
@@ -98,7 +97,6 @@ export function WorkoutsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
-      setShowModal(false);
       setFormError(null);
       setEditingId(null);
     },
