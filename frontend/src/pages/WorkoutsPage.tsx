@@ -6,6 +6,7 @@ import { DonutChart } from '../components/charts/DonutChart';
 import { BarChart } from '../components/charts/BarChart';
 import { ChartContainer } from '../components/shared/ChartContainer';
 import { ExportButton } from '../components/shared/ExportButton';
+import { AddWorkoutModal } from '../components/shared/AddWorkoutModal';
 import { chartWithGridDefaults, pieDefaults } from '../components/charts/chartDefaults';
 import { keys } from '../lib/queryKeys';
 import { useUIStore } from '../store/uiStore';
@@ -58,17 +59,14 @@ export function WorkoutsPage() {
     endTime: '09:30',
   };
 
-  const [showModal, setShowModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<WorkoutForm>(blankForm);
   const [formError, setFormError] = useState<string | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
   function openAdd() {
-    setEditingId(null);
-    setForm(blankForm);
-    setFormError(null);
-    setShowModal(true);
+    setShowAddModal(true);
   }
 
   function openEdit(session: { id: string; activity_name: string; start_time: string; end_time: string }) {
@@ -86,28 +84,6 @@ export function WorkoutsPage() {
     setFormError(null);
     setShowModal(true);
   }
-
-  const addMutation = useMutation({
-    mutationFn: async (f: WorkoutForm) => {
-      const start = new Date(`${f.date}T${f.startTime}`).toISOString();
-      const end = new Date(`${f.date}T${f.endTime}`).toISOString();
-      const res = await api.post('/workouts', {
-        activity_name: f.activity,
-        start_time: start,
-        end_time: end,
-      });
-      return res.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: keys.workouts(dateRange) });
-      setShowModal(false);
-      setFormError(null);
-    },
-    onError: (err: any) => {
-      const detail = err?.response?.data?.detail;
-      setFormError(typeof detail === 'string' ? detail : 'Failed to add workout.');
-    },
-  });
 
   const editMutation = useMutation({
     mutationFn: async ({ id, f }: { id: string; f: WorkoutForm }) => {
@@ -143,7 +119,7 @@ export function WorkoutsPage() {
 
   const duration = computedDuration(form);
   const isFormValid = !!form.date && !!form.startTime && !!form.endTime && duration !== null;
-  const isMutating = addMutation.isPending || editMutation.isPending;
+  const isMutating = editMutation.isPending;
 
   // Weekly load line chart
   const weeklyLoadOption = useMemo<EChartsOption>(() => {
@@ -427,13 +403,16 @@ export function WorkoutsPage() {
         </div>
       </div>
 
-      {/* Add / Edit Workout Modal */}
-      {showModal && (
+      {/* Add Workout Modal (shared component) */}
+      {showAddModal && (
+        <AddWorkoutModal onClose={() => setShowAddModal(false)} />
+      )}
+
+      {/* Edit Workout Modal */}
+      {editingId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
           <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-md shadow-2xl">
-            <h3 className="text-lg font-semibold text-white mb-4">
-              {editingId ? 'Edit Workout' : 'Log a Workout'}
-            </h3>
+            <h3 className="text-lg font-semibold text-white mb-4">Edit Workout</h3>
 
             <div className="space-y-3">
               <div>
@@ -494,23 +473,17 @@ export function WorkoutsPage() {
 
             <div className="mt-5 flex gap-3 justify-end">
               <button
-                onClick={() => { setShowModal(false); setFormError(null); setEditingId(null); }}
+                onClick={() => { setEditingId(null); setFormError(null); }}
                 className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
               >
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  if (editingId) {
-                    editMutation.mutate({ id: editingId, f: form });
-                  } else {
-                    addMutation.mutate(form);
-                  }
-                }}
+                onClick={() => editMutation.mutate({ id: editingId, f: form })}
                 disabled={!isFormValid || isMutating}
                 className="px-4 py-2 text-sm bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {isMutating ? 'Saving…' : editingId ? 'Save Changes' : 'Save Workout'}
+                {isMutating ? 'Saving…' : 'Save Changes'}
               </button>
             </div>
           </div>
