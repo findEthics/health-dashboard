@@ -121,7 +121,7 @@ def _log_4xx_diagnostic(response: httpx.Response) -> None:
         body_str = ""
         if req.method in ("POST", "PUT", "PATCH"):
             body_str = f" | body={req.content.decode('utf-8', errors='replace')}"
-        logger.debug(
+        logger.error(
             "HTTP %d %s %s%s | response=%s",
             response.status_code, req.method, req.url, body_str, response.text,
         )
@@ -319,32 +319,32 @@ class GoogleHealthClient:
             for d in all_dates
         ]
 
-    async def get_heart_rate_intraday(self, date_str: str) -> List[dict]:
-        # HR intraday supports filter on sampleTime.physicalTime
+    async def get_heart_rate_intraday(self, start_date: str, end_date: str) -> List[dict]:
+        """Fetch intraday HR samples for a date range in a single page-through."""
         url = f"{BASE_URL}/dataTypes/heart-rate/dataPoints"
-        next_day = _next_date(date_str)
+        next_day = _next_date(end_date)
         results = []
         page_token: str | None = None
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             while True:
-                params: dict = {
-                    "filter": (
-                        f'sampleTime.physicalTime >= "{_to_rfc3339(date_str)}" '
-                        f'AND sampleTime.physicalTime < "{_to_rfc3339(next_day)}"'
-                    )
-                }
+                params: dict = {}
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
                 data = resp.json()
+                stop_paging = False
                 for pt in data.get("dataPoints", []):
                     ts = pt.get("heartRate", {}).get("sampleTime", {})
                     physical_time = ts.get("physicalTime", "") if isinstance(ts, dict) else str(ts)
                     pt_date = physical_time[:10]
-                    if pt_date == date_str:
-                        results.append(pt)
+                    if not pt_date or pt_date >= next_day:
+                        continue
+                    if pt_date < start_date:
+                        stop_paging = True
+                        continue
+                    results.append(pt)
                 page_token = data.get("nextPageToken")
-                if not page_token:
+                if not page_token or stop_paging:
                     break
         return results
 
@@ -353,50 +353,41 @@ class GoogleHealthClient:
     # ------------------------------------------------------------------
 
     async def get_sleep_sessions(self, start_date: str, end_date: str) -> List[dict]:
-        # Sleep supports filter on interval.startTime
         url = f"{BASE_URL}/dataTypes/sleep/dataPoints"
         next_day = _next_date(end_date)
         results = []
         page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
-                params: dict = {
-                    "filter": (
-                        f'interval.startTime >= "{_to_rfc3339(start_date)}" '
-                        f'AND interval.startTime < "{_to_rfc3339(next_day)}"'
-                    )
-                }
+                params: dict = {}
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
                 data = resp.json()
-                raw_points = data.get("dataPoints", [])
-                logger.info("Sleep API response: %d dataPoints, keys=%s", len(raw_points), list(data.keys()))
-                if raw_points:
-                    logger.info("Sleep first dataPoint sample: %s", raw_points[0])
-                for pt in raw_points:
+                stop_paging = False
+                for pt in data.get("dataPoints", []):
                     sleep = pt.get("sleep", {})
                     interval = sleep.get("interval", {})
-                    start_time = interval.get("startTime", "")
+                    start_time = interval.get("startTime", "") or pt.get("startTime", "")
+                    end_time = interval.get("endTime", "") or pt.get("endTime", "")
                     pt_date = start_time[:10]
-                    if pt_date < start_date or pt_date >= next_day:
-                        logger.warning("Sleep point filtered out: pt_date=%s, window=%s..%s", pt_date, start_date, next_day)
+                    if not pt_date or pt_date >= next_day:
                         continue
-                    end_time = interval.get("endTime", "")
+                    if pt_date < start_date:
+                        stop_paging = True
+                        continue
                     summary = sleep.get("summary", {})
                     minutes = float(summary.get("minutesAsleep", 0) or 0)
-                    logger.info("Sleep point accepted: start=%s end=%s minutes=%s summary_keys=%s", start_time, end_time, minutes, list(summary.keys()))
                     results.append({
-                        "id": pt.get("name", ""),
+                        "id": pt.get("name", start_time),
                         "startTime": start_time,
                         "endTime": end_time,
                         "duration_minutes": minutes,
                         "name": "Sleep",
                     })
                 page_token = data.get("nextPageToken")
-                if not page_token:
+                if not page_token or stop_paging:
                     break
-        logger.info("Sleep fetch complete: %d sessions for %s..%s", len(results), start_date, end_date)
         return results
 
     # ------------------------------------------------------------------
@@ -405,26 +396,29 @@ class GoogleHealthClient:
 
     async def get_workout_sessions(self, start_date: str, end_date: str) -> List[dict]:
         url = f"{BASE_URL}/dataTypes/exercise/dataPoints"
-        params = {
-            "filter": (
-                f'interval.civil_start_time >= "{start_date}" '
-                f'AND interval.civil_start_time <= "{end_date}"'
-            )
-        }
+        next_day = _next_date(end_date)
         results = []
         page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
+                params: dict = {}
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
                 data = resp.json()
+                stop_paging = False
                 for pt in data.get("dataPoints", []):
                     exercise = pt.get("exercise", {})
                     interval = exercise.get("interval", {})
+                    pt_start = _to_rfc3339_str(interval.get("startTime", "") or pt.get("startTime", ""))
+                    pt_date = pt_start[:10]
+                    if not pt_date or pt_date >= next_day:
+                        continue
+                    if pt_date < start_date:
+                        stop_paging = True
+                        continue
                     metrics = exercise.get("metricsSummary", {})
                     exercise_type_raw = exercise.get("exerciseType", 4)
-                    # API returns exerciseType as string (e.g., "WALKING", "RUNNING", "HIIT") or int
                     try:
                         activity_type = int(exercise_type_raw)
                         activity_name = ACTIVITY_TYPE_NAMES.get(activity_type, f"Activity {activity_type}")
@@ -439,15 +433,15 @@ class GoogleHealthClient:
                     active_duration = exercise.get("activeDuration", metrics.get("activeDuration", "0s"))
                     duration_minutes = float(active_duration.rstrip("s")) / 60 if isinstance(active_duration, str) and active_duration.endswith("s") else 0.0
                     results.append({
-                        "id": pt.get("name", ""),
+                        "id": pt.get("name", pt_start),
                         "activityType": activity_type,
                         "name": activity_name,
-                        "startTime": _to_rfc3339_str(interval.get("startTime", "")),
-                        "endTime": _to_rfc3339_str(interval.get("endTime", "")),
+                        "startTime": pt_start,
+                        "endTime": _to_rfc3339_str(interval.get("endTime", "") or pt.get("endTime", "")),
                         "duration_minutes": duration_minutes,
                     })
                 page_token = data.get("nextPageToken")
-                if not page_token:
+                if not page_token or stop_paging:
                     break
         return results
 
@@ -491,35 +485,33 @@ class GoogleHealthClient:
     # ------------------------------------------------------------------
 
     async def get_body_fat(self, start_date: str, end_date: str) -> List[dict]:
-        # GET /dataTypes/body-fat/dataPoints — supports filter on sampleTime.physicalTime
         url = f"{BASE_URL}/dataTypes/body-fat/dataPoints"
         next_day = _next_date(end_date)
         results = []
         page_token: str | None = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             while True:
-                params: dict = {
-                    "filter": (
-                        f'sampleTime.physicalTime >= "{_to_rfc3339(start_date)}" '
-                        f'AND sampleTime.physicalTime < "{_to_rfc3339(next_day)}"'
-                    )
-                }
+                params: dict = {}
                 if page_token:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
                 data = resp.json()
+                stop_paging = False
                 for pt in data.get("dataPoints", []):
                     bf = pt.get("bodyFat", {})
                     ts = bf.get("sampleTime", {})
                     physical_time = ts.get("physicalTime", "") if isinstance(ts, dict) else str(ts)
                     pt_date = physical_time[:10]
-                    if not pt_date or pt_date < start_date or pt_date >= next_day:
+                    if not pt_date or pt_date >= next_day:
+                        continue
+                    if pt_date < start_date:
+                        stop_paging = True
                         continue
                     pct = float(bf.get("percentage", 0) or 0)
                     if pct > 0:
                         results.append({"date": pt_date, "body_fat_pct": round(pct, 2)})
                 page_token = data.get("nextPageToken")
-                if not page_token:
+                if not page_token or stop_paging:
                     break
         return results
 

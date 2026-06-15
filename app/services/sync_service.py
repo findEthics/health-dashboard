@@ -145,7 +145,6 @@ class SyncService:
             for _fetcher, _name in [
                 (SyncService._fetch_and_store_steps, "steps"),
                 (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
-                (SyncService._fetch_and_store_heart_rate_intraday, "heart_rate_intraday"),
                 (SyncService._fetch_and_store_sleep_sessions, "sleep"),
                 (SyncService._fetch_and_store_workout_sessions, "workouts"),
                 (SyncService._fetch_and_store_weight, "weight"),
@@ -254,39 +253,30 @@ class SyncService:
 
     @staticmethod
     async def _fetch_and_store_heart_rate_intraday(db, client: GoogleHealthClient, user_id: str, start_date: str, end_date: str) -> int:
-        """Fetch intraday heart rate points for each date in range, upsert to samples."""
-        from datetime import date as date_type
-        start_dt = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        """Fetch intraday heart rate points for the date range in one pass, upsert to samples."""
+        points = await client.get_heart_rate_intraday(start_date, end_date)
         records_upserted = 0
 
-        current = start_dt
-        while current <= end_dt:
-            date_str = current.strftime("%Y-%m-%d")
-            points = await client.get_heart_rate_intraday(date_str)
+        for point in points:
+            hr = point.get("heartRate", {})
+            bpm = hr.get("beatsPerMinute")
+            raw_ts = hr.get("sampleTime", "")
+            sample_time_str = raw_ts.get("physicalTime", "") if isinstance(raw_ts, dict) else raw_ts
+            if bpm is None or float(bpm) <= 0 or not sample_time_str:
+                continue
 
-            for point in points:
-                hr = point.get("heartRate", {})
-                bpm = hr.get("beatsPerMinute")
-                raw_ts = hr.get("sampleTime", "")
-                sample_time_str = raw_ts.get("physicalTime", "") if isinstance(raw_ts, dict) else raw_ts
-                if bpm is None or float(bpm) <= 0 or not sample_time_str:
-                    continue
+            source_id = f"hr_intraday_{sample_time_str}"
+            db.table("samples").upsert({
+                "user_id": user_id,
+                "sample_type": "heart_rate",
+                "source_id": source_id,
+                "sample_time": sample_time_str,
+                "value_numeric": round(float(bpm), 1),
+                "unit": "bpm",
+                "metadata_json": {"raw_point": point},
+            }, on_conflict="user_id,sample_type,source_id,sample_time").execute()
 
-                source_id = f"hr_intraday_{sample_time_str}"
-                db.table("samples").upsert({
-                    "user_id": user_id,
-                    "sample_type": "heart_rate",
-                    "source_id": source_id,
-                    "sample_time": sample_time_str,
-                    "value_numeric": round(float(bpm), 1),
-                    "unit": "bpm",
-                    "metadata_json": {"raw_point": point},
-                }, on_conflict="user_id,sample_type,source_id,sample_time").execute()
-
-                records_upserted += 1
-
-            current += timedelta(days=1)
+            records_upserted += 1
 
         return records_upserted
 
@@ -601,7 +591,6 @@ class SyncService:
                 for _fetcher, _name in [
                     (SyncService._fetch_and_store_steps, "steps"),
                     (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
-                    (SyncService._fetch_and_store_heart_rate_intraday, "heart_rate_intraday"),
                     (SyncService._fetch_and_store_sleep_sessions, "sleep"),
                     (SyncService._fetch_and_store_workout_sessions, "workouts"),
                     (SyncService._fetch_and_store_weight, "weight"),
