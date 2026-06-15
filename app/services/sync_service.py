@@ -15,6 +15,15 @@ from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
+_ACTIVITY_CASE_EXCEPTIONS: dict[str, str] = {
+    "hiit": "HIIT",
+    "p90x": "P90X",
+}
+
+def _normalize_activity_name(name: str) -> str:
+    titled = name.title()
+    return _ACTIVITY_CASE_EXCEPTIONS.get(titled.lower(), titled)
+
 
 class SyncService:
 
@@ -364,7 +373,7 @@ class SyncService:
                 activity_type = int(activity_type_raw)
             except (ValueError, TypeError):
                 activity_type = 4  # Unknown
-            activity_name = session.get("name", f"Activity {activity_type}")
+            activity_name = _normalize_activity_name(session.get("name", f"Activity {activity_type}"))
 
             payload = {"session_id": session_id, "activity": activity_name, "start": start_time_str, "end": end_time_str, "duration_minutes": duration_minutes}
             payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
