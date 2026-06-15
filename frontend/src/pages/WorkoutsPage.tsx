@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWorkoutsData } from '../hooks/useWorkoutsData';
 import { LineChart } from '../components/charts/LineChart';
 import { DonutChart } from '../components/charts/DonutChart';
-import { BarChart } from '../components/charts/BarChart';
 import { ChartContainer } from '../components/shared/ChartContainer';
 import { ExportButton } from '../components/shared/ExportButton';
 import { AddWorkoutModal } from '../components/shared/AddWorkoutModal';
@@ -65,14 +64,9 @@ export function WorkoutsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
-  function openAdd() {
-    setShowAddModal(true);
-  }
-
   function openEdit(session: { id: string; activity_name: string; start_time: string; end_time: string }) {
     const start = new Date(session.start_time);
     const end = new Date(session.end_time);
-    // Normalise activity to known list or keep as-is for freeform
     const activity = ACTIVITIES.includes(session.activity_name) ? session.activity_name : session.activity_name;
     setEditingId(session.id);
     setForm({
@@ -202,52 +196,6 @@ export function WorkoutsPage() {
     };
   }, [data?.type_distribution]);
 
-  // Activity type bar chart (horizontal)
-  const barOption = useMemo<EChartsOption>(() => {
-    if (!data?.type_distribution) return {};
-
-    const activities = data.type_distribution.map(item => item.activity);
-    const counts = data.type_distribution.map(item => item.count);
-
-    return {
-      ...chartWithGridDefaults,
-      xAxis: {
-        type: 'value',
-        axisLabel: { color: '#9ca3af' },
-        axisLine: { lineStyle: { color: '#374151' } },
-        splitLine: { lineStyle: { color: '#1f2937' } },
-      },
-      yAxis: {
-        type: 'category',
-        data: activities,
-        axisLabel: { color: '#9ca3af' },
-        axisLine: { lineStyle: { color: '#374151' } },
-      },
-      series: [
-        {
-          data: counts,
-          type: 'bar',
-          itemStyle: { color: '#14b8a6' },
-          label: {
-            show: true,
-            position: 'right',
-            color: '#9ca3af',
-            fontSize: 12,
-          },
-        },
-      ],
-      tooltip: {
-        backgroundColor: '#1f2937',
-        borderColor: '#374151',
-        textStyle: { color: '#f3f4f6' },
-        formatter: (params: any) => {
-          if (Array.isArray(params)) params = params[0];
-          return `${params.name}: ${params.value}`;
-        },
-      },
-    };
-  }, [data?.type_distribution]);
-
   if (isLoading) {
     return (
       <div className="p-6">
@@ -274,12 +222,6 @@ export function WorkoutsPage() {
           <p className="text-gray-500">Last {data.range_days} days</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={openAdd}
-            className="px-3 py-1.5 text-sm bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors"
-          >
-            + Add Workout
-          </button>
           <ExportButton metric="workouts" range="365d" />
         </div>
       </div>
@@ -292,29 +234,24 @@ export function WorkoutsPage() {
         </ChartContainer>
       </div>
 
-      {/* Section 2: Activity Distribution (Donut + Bar) */}
+      {/* Section 2: Activity Distribution (Donut only) */}
       <div>
         <h2 className="text-lg font-semibold text-white mb-4">Activity Distribution</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <ChartContainer isLoading={false} error={null}>
-            <DonutChart option={donutOption} style={{ height: '280px' }} />
-          </ChartContainer>
-          <ChartContainer isLoading={false} error={null}>
-            <BarChart option={barOption} style={{ height: '280px' }} />
-          </ChartContainer>
-        </div>
+        <ChartContainer isLoading={false} error={null}>
+          <DonutChart option={donutOption} style={{ height: '280px' }} />
+        </ChartContainer>
       </div>
 
       {/* Section 3: Recent Sessions Table */}
       <div>
         <h2 className="text-lg font-semibold text-white mb-4">Recent Sessions</h2>
-        <div className="overflow-x-auto">
+        <div>
           <table className="w-full text-sm border-collapse">
             <thead>
               <tr className="bg-gray-800 text-gray-400">
-                <th className="px-4 py-2 text-left">Date</th>
-                <th className="px-4 py-2 text-left">Activity</th>
-                <th className="px-4 py-2 text-right">Duration</th>
+                <th className="px-3 py-2 text-left whitespace-nowrap">Date</th>
+                <th className="px-3 py-2 text-left">Activity</th>
+                <th className="px-3 py-2 pr-4 text-right whitespace-nowrap">Dur.</th>
                 <th className="hidden md:table-cell px-4 py-2 text-right w-16"></th>
               </tr>
             </thead>
@@ -330,17 +267,17 @@ export function WorkoutsPage() {
                         className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors md:cursor-default cursor-pointer"
                         onClick={() => setExpandedRowId(expandedRowId === session.id ? null : session.id)}
                       >
-                        <td className="px-4 py-2 text-gray-300">
+                        <td className="px-3 py-2 text-gray-300 whitespace-nowrap">
                           {new Date(session.start_time).toLocaleDateString()}
                         </td>
-                        <td className="px-4 py-2 text-gray-300">
+                        <td className="px-3 py-2 text-gray-300">
                           <span>{session.activity_name}</span>
                           {session.id.startsWith('manual-') && (
                             <span className="ml-2 text-xs text-teal-500">manual</span>
                           )}
                         </td>
-                        <td className="px-4 py-2 text-right text-gray-300">
-                          {session.duration_minutes} min
+                        <td className="px-3 py-2 pr-4 text-right text-gray-300 whitespace-nowrap">
+                          {session.duration_minutes}m
                         </td>
                         <td className="hidden md:table-cell px-4 py-2 text-right">
                           <div className="flex items-center justify-end gap-2">

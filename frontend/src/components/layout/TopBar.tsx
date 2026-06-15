@@ -50,20 +50,16 @@ export function TopBar() {
       >
         ☰
       </button>
-      <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide flex-1">
-        {RANGES.map((r) => (
-          <button
-            key={r}
-            onClick={() => setDateRange(r)}
-            className={`shrink-0 px-3 py-1 rounded text-sm font-medium transition-colors ${
-              dateRange === r
-                ? 'bg-brand-500 text-white'
-                : 'text-gray-400 hover:text-gray-100'
-            }`}
-          >
-            {r}
-          </button>
-        ))}
+      <div className="flex items-center gap-2 flex-1">
+        <select
+          value={dateRange}
+          onChange={(e) => setDateRange(e.target.value as typeof dateRange)}
+          className="bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer"
+        >
+          {RANGES.map((r) => (
+            <option key={r} value={r}>{r}</option>
+          ))}
+        </select>
       </div>
       <div className="flex items-center gap-4 shrink-0">
         <span className="hidden sm:inline text-xs text-gray-500">{syncLabel}</span>
@@ -82,9 +78,15 @@ export function TopBar() {
         </button>
         <button
           onClick={handleDisconnect}
-          className="text-xs text-red-400 hover:text-red-300"
+          className="text-red-400 hover:text-red-300 transition-colors p-1"
+          aria-label="Sign out"
+          title="Sign out"
         >
-          Disconnect
+          <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+            <polyline points="16 17 21 12 16 7"/>
+            <line x1="21" y1="12" x2="9" y2="12"/>
+          </svg>
         </button>
       </div>
       {showAddWorkout && <AddWorkoutModal onClose={() => setShowAddWorkout(false)} />}
