@@ -191,7 +191,7 @@ async def get_workouts(range: str = Query("365d"), user: dict = Depends(get_curr
             "start_time": r["start_time"],
             "end_time": r["end_time"],
             "duration_minutes": r["duration_minutes"],
-            "activity_name": ((r.get("summary_json") or {}).get("activity_name", r["title"]) or "").title(),
+            "activity_name": (r.get("summary_json") or {}).get("activity_name") or r["title"] or "",
         }
         for r in rows
     ]
@@ -267,7 +267,7 @@ async def update_workout(source_id: str, body: UpdateWorkoutRequest, user: dict 
     row = rows[0]
     updates: dict = {}
 
-    activity_name = body.activity_name.title() if body.activity_name else None
+    activity_name = body.activity_name if body.activity_name else None
     if activity_name:
         updates["title"] = activity_name
         summary = dict(row.get("summary_json") or {})
@@ -294,7 +294,7 @@ async def update_workout(source_id: str, body: UpdateWorkoutRequest, user: dict 
     return {
         "id": updated["source_id"],
         "title": updated["title"],
-        "activity_name": ((updated.get("summary_json") or {}).get("activity_name", updated["title"]) or "").title(),
+        "activity_name": (updated.get("summary_json") or {}).get("activity_name") or updated["title"] or "",
         "start_time": updated["start_time"],
         "end_time": updated["end_time"],
         "duration_minutes": updated["duration_minutes"],

@@ -18,21 +18,9 @@ _BASE_DELAY = 1.0
 _429_BASE_DELAY = 2.0
 _429_MAX_JITTER = 1.0
 
-# Normalize string activity names returned by the API to canonical form
-ACTIVITY_NAME_ALIASES: dict[str, str] = {
-    "walk": "Walking",
-    "run": "Running",
-    "bike": "Cycling",
-    "cycle": "Cycling",
-    "swim": "Swimming",
-    "hike": "Hiking",
-    "yoga": "Yoga",
-    "hiit": "HIIT",
-}
-
 ACTIVITY_TYPE_NAMES = {
     0: "In Vehicle", 1: "Biking", 2: "On Foot", 3: "Still", 4: "Unknown",
-    5: "Tilting", 7: "Walking", 8: "Running", 9: "Aerobics", 10: "Badminton",
+    5: "Tilting", 7: "Walk", 8: "Run", 9: "Aerobics", 10: "Badminton",
     11: "Baseball", 12: "Basketball", 13: "Biathlon", 14: "Handbiking",
     15: "Mountain Biking", 16: "Road Biking", 17: "Spinning", 18: "Stationary Biking",
     19: "Utility Biking", 20: "Boxing", 21: "Calisthenics", 22: "Circuit Training",
@@ -426,9 +414,8 @@ class GoogleHealthClient:
                         activity_type = exercise_type_raw
                         raw_str = str(exercise_type_raw)
                         activity_name = (
-                            ACTIVITY_NAME_ALIASES.get(raw_str.lower())
-                            or exercise.get("displayName")
-                            or raw_str.title()
+                            exercise.get("displayName")
+                            or raw_str
                         )
                     active_duration = exercise.get("activeDuration", metrics.get("activeDuration", "0s"))
                     duration_minutes = float(active_duration.rstrip("s")) / 60 if isinstance(active_duration, str) and active_duration.endswith("s") else 0.0
