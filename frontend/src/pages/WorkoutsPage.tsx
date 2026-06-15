@@ -35,7 +35,6 @@ const ACTIVITIES = [
   'Basketball',
   'Football (Soccer)',
   'Football (American)',
-  'Volleyball (Beach)',
   'Volleyball (Indoor)',
   'Beach volleyball',
   'Dancing',
