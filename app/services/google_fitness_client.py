@@ -370,16 +370,22 @@ class GoogleHealthClient:
                     params["pageToken"] = page_token
                 resp = await _with_retry(lambda: client.get(url, params=params, headers=self._headers))
                 data = resp.json()
-                for pt in data.get("dataPoints", []):
+                raw_points = data.get("dataPoints", [])
+                logger.info("Sleep API response: %d dataPoints, keys=%s", len(raw_points), list(data.keys()))
+                if raw_points:
+                    logger.info("Sleep first dataPoint sample: %s", raw_points[0])
+                for pt in raw_points:
                     sleep = pt.get("sleep", {})
                     interval = sleep.get("interval", {})
                     start_time = interval.get("startTime", "")
                     pt_date = start_time[:10]
                     if pt_date < start_date or pt_date >= next_day:
+                        logger.warning("Sleep point filtered out: pt_date=%s, window=%s..%s", pt_date, start_date, next_day)
                         continue
                     end_time = interval.get("endTime", "")
                     summary = sleep.get("summary", {})
                     minutes = float(summary.get("minutesAsleep", 0) or 0)
+                    logger.info("Sleep point accepted: start=%s end=%s minutes=%s summary_keys=%s", start_time, end_time, minutes, list(summary.keys()))
                     results.append({
                         "id": pt.get("name", ""),
                         "startTime": start_time,
@@ -390,6 +396,7 @@ class GoogleHealthClient:
                 page_token = data.get("nextPageToken")
                 if not page_token:
                     break
+        logger.info("Sleep fetch complete: %d sessions for %s..%s", len(results), start_date, end_date)
         return results
 
     # ------------------------------------------------------------------

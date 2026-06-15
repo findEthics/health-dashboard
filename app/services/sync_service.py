@@ -52,9 +52,11 @@ class SyncService:
                 (SyncService._fetch_and_store_body_fat, "body_fat"),
             ]:
                 try:
-                    records += await _fetcher(db, client, user_id, start_date, end_date)
+                    n = await _fetcher(db, client, user_id, start_date, end_date)
+                    logger.info("Backfill fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
+                    records += n
                 except Exception as _e:
-                    logger.warning("Non-fatal sync error for %s: %s", _name, _e)
+                    logger.error("Non-fatal backfill error for %s: %s", _name, _e, exc_info=True)
             await SyncService._compute_rolling_averages(db, user_id)
 
             db.table("sync_runs").update({
@@ -150,9 +152,11 @@ class SyncService:
                 (SyncService._fetch_and_store_body_fat, "body_fat"),
             ]:
                 try:
-                    records += await _fetcher(db, client, user_id, start_date, end_date)
+                    n = await _fetcher(db, client, user_id, start_date, end_date)
+                    logger.info("Backfill fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
+                    records += n
                 except Exception as _e:
-                    logger.warning("Non-fatal sync error for %s: %s", _name, _e)
+                    logger.error("Non-fatal backfill error for %s: %s", _name, _e, exc_info=True)
             await SyncService._compute_rolling_averages(db, user_id)
 
             db.table("sync_runs").update({
@@ -604,9 +608,11 @@ class SyncService:
                     (SyncService._fetch_and_store_body_fat, "body_fat"),
                 ]:
                     try:
-                        records += await _fetcher(db, client, user_id, start_date, end_date)
+                        n = await _fetcher(db, client, user_id, start_date, end_date)
+                        logger.info("Reconcile fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
+                        records += n
                     except Exception as _e:
-                        logger.warning("Non-fatal reconcile error for %s user=%s: %s", _name, user_id, _e)
+                        logger.error("Non-fatal reconcile error for %s user=%s: %s", _name, user_id, _e, exc_info=True)
                 await SyncService._compute_rolling_averages(db, user_id)
 
                 db.table("sync_runs").update({

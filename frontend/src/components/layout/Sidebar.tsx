@@ -8,7 +8,7 @@ const nav = [
   { label: 'Workouts', to: '/dashboard/workouts' },
   { label: 'Sleep', to: '/dashboard/sleep' },
   { label: 'Heart', to: '/dashboard/heart' },
-  { label: 'Weight', to: '/dashboard/weight' },
+  { label: 'Body', to: '/dashboard/weight' },
   { label: 'Profile', to: '/dashboard/profile' },
   { label: 'Settings', to: '/dashboard/settings' },
 ]

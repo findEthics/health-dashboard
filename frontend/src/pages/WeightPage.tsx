@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWeightData, BodyFatPoint } from '../hooks/useWeightData';
 import { LineChart } from '../components/charts/LineChart';
 import { BarChart } from '../components/charts/BarChart';
@@ -6,6 +7,8 @@ import { ChartContainer } from '../components/shared/ChartContainer';
 import { ExportButton } from '../components/shared/ExportButton';
 import { chartWithGridDefaults } from '../components/charts/chartDefaults';
 import { EChartsOption } from 'echarts';
+import api from '../lib/api';
+import { keys } from '../lib/queryKeys';
 
 function bmiCategory(bmi: number): { label: string; color: string } {
   if (bmi < 18.5) return { label: 'Underweight', color: 'text-amber-400' };
@@ -16,6 +19,41 @@ function bmiCategory(bmi: number): { label: string; color: string } {
 
 export function WeightPage() {
   const weightQuery = useWeightData();
+  const qc = useQueryClient();
+  const [heightInput, setHeightInput] = useState('');
+  const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
+
+  const showToast = (message: string, error = false) => {
+    setToast({ message, error });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const { data: profileData } = useQuery({
+    queryKey: ['userProfile'],
+    queryFn: async () => (await api.get('/user/profile')).data,
+    onSuccess: (d: any) => {
+      if (d?.height_cm != null) setHeightInput(String(d.height_cm));
+    },
+  } as any);
+
+  const heightMutation = useMutation({
+    mutationFn: (cm: number) => api.put('/user/height', { height_cm: cm }),
+    onSuccess: () => {
+      showToast('Height saved');
+      qc.invalidateQueries({ queryKey: ['userProfile'] });
+      qc.invalidateQueries({ queryKey: keys.weight('365d') });
+    },
+    onError: () => showToast('Failed to save height', true),
+  });
+
+  const handleSaveHeight = () => {
+    const cm = parseFloat(heightInput);
+    if (isNaN(cm) || cm <= 0 || cm > 300) {
+      showToast('Enter a valid height (cm)', true);
+      return;
+    }
+    heightMutation.mutate(cm);
+  };
 
   // Body fat & BMI KPI stats
   const { currentBodyFat, currentBmi, bodyFatHasData } = useMemo(() => {
@@ -269,7 +307,7 @@ export function WeightPage() {
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-white">Weight</h1>
+        <h1 className="text-3xl font-bold text-white">Body</h1>
         <ExportButton metric="weight" range="365d" />
       </div>
 
@@ -338,9 +376,37 @@ export function WeightPage() {
           ) : (
             <>
               <p className="text-2xl font-bold text-gray-500">—</p>
-              <p className="text-xs text-gray-500 mt-1">Enter your height in Settings to calculate BMI</p>
+              <p className="text-xs text-gray-500 mt-1">Enter your height below to calculate BMI</p>
             </>
           )}
+        </div>
+      </div>
+
+      {/* Height Input */}
+      <div className="bg-gray-900 rounded-xl border border-gray-800 p-4">
+        <h2 className="font-semibold text-white mb-1 text-sm">Height</h2>
+        <p className="text-xs text-gray-500 mb-3">Used to calculate BMI.</p>
+        <div className="flex items-end gap-3">
+          <div className="flex-1 max-w-xs">
+            <label className="block text-xs text-gray-400 mb-1">Height (cm)</label>
+            <input
+              type="number"
+              min="1"
+              max="300"
+              step="0.1"
+              value={heightInput}
+              onChange={(e) => setHeightInput(e.target.value)}
+              placeholder={(profileData as any)?.height_cm != null ? String((profileData as any).height_cm) : 'e.g. 175'}
+              className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <button
+            onClick={handleSaveHeight}
+            disabled={heightMutation.isPending}
+            className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            {heightMutation.isPending ? 'Saving…' : 'Save'}
+          </button>
         </div>
       </div>
 
@@ -372,6 +438,12 @@ export function WeightPage() {
           <BarChart option={rocChartOption} style={{ height: 220 }} />
         </ChartContainer>
       </div>
+
+      {toast && (
+        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg text-sm font-medium shadow-lg z-50 ${toast.error ? 'bg-red-800 text-red-100' : 'bg-gray-800 text-white'}`}>
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }
