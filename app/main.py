@@ -2,7 +2,7 @@ import os
 import logging
 import traceback
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
@@ -46,7 +46,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
         logger.error("Unhandled exception: %s\n%s", exc, traceback.format_exc())
-        return JSONResponse(status_code=500, content={"detail": f"Internal error: {type(exc).__name__}: {exc}"})
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
     # Configure CORS
     app.add_middleware(
@@ -76,14 +76,17 @@ def create_app() -> FastAPI:
             name="assets"
         )
 
-        # Serve SPA
-        @app.get("/{full_path:path}", include_in_schema=False)
-        async def serve_spa(full_path: str):
-            """Serve index.html for SPA routing."""
+    # Catch-all: JSON 404 for unknown /api/* paths; index.html for SPA routes.
+    # Registered unconditionally so the API guard works in all environments.
+    @app.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"], include_in_schema=False)
+    async def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if os.path.exists(static_dir):
             index = os.path.join(static_dir, "index.html")
             if os.path.exists(index):
                 return FileResponse(index)
-            raise FileNotFoundError("index.html not found")
+        raise HTTPException(status_code=404, detail="Not found")
 
     return app
 
