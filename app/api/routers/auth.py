@@ -203,11 +203,13 @@ async def google_oauth_callback(
     # Trigger initial backfill if first connection
     if is_first_connection:
         try:
-            from app.services.sync_service import SyncService
-            background_tasks.add_task(
-                SyncService.run_initial_backfill_task,
-                user_id,
-                tokens["access_token"]
+            from app.services import job_queue
+            job_queue.enqueue(
+                queue="default",
+                job_type="initial_backfill",
+                payload={"user_id": user_id, "access_token": tokens["access_token"]},
+                dedupe_key=f"backfill:{user_id}",
+                max_attempts=3,
             )
         except Exception:
             pass  # Sync will be retried later

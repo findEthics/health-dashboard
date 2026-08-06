@@ -1,29 +1,41 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from datetime import datetime, timezone, timedelta
-from app.api.deps import get_db, get_current_user, verify_sync_secret
-from app.services.sync_service import SyncService
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+
+from app.api.deps import get_current_user, get_db, verify_sync_secret
+from app.rate_limit import limiter
+from app.services import job_queue
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
+# How long a job is allowed to run before another trigger is allowed to
+# supersede it. Aligned with the worker's visibility timeout so a truly
+# crashed job doesn't block the queue.
 SYNC_TIMEOUT_MINUTES = 10
 
 
 @router.post("/run")
-async def trigger_sync(
-    request: Request,
-    background_tasks: BackgroundTasks,
-):
+@limiter.limit("6/minute")
+async def trigger_sync(request: Request):
     """Trigger an incremental sync.
 
-    - Session cookie → incremental sync for that user only.
-    - X-Sync-Secret header → incremental sweep for all active users (pg_cron path).
+    - Session cookie → enqueue an incremental_sync job for that user.
+    - X-Sync-Secret header → enqueue an incremental_sweep job (pg_cron path).
+
+    Both paths return immediately; the worker picks the job up within
+    ``JOB_QUEUE_POLL_INTERVAL`` seconds (default 2s). Dedupe keys prevent
+    double-scheduling: if a job for this user is already pending/running,
+    the second enqueue is a silent no-op and we return 202 anyway (the
+    caller's intent — "make sure a sync happens" — is already satisfied).
     """
     sync_secret = request.headers.get("X-Sync-Secret")
     if sync_secret:
-        # Cron-triggered path — validate secret, run all users
         await verify_sync_secret(request)
-        background_tasks.add_task(SyncService.run_incremental_all_users)
-        return {"status": "started", "message": "Incremental sweep triggered for all users"}
+        job_queue.enqueue(
+            queue="default",
+            job_type="incremental_sweep",
+            dedupe_key="incremental_sweep",
+        )
+        return {"status": "queued", "message": "Incremental sweep enqueued for all users"}
 
     # Manual/user path — validate session
     try:
@@ -34,29 +46,25 @@ async def trigger_sync(
     db = get_db()
     user_id = user["id"]
 
-    conn = db.table("oauth_connections").select("id").eq("user_id", user_id).eq("provider", "google_health").eq("status", "active").maybe_single().execute()
+    conn = db.table("oauth_connections").select("id").eq("user_id", user_id).eq(
+        "provider", "google_health"
+    ).eq("status", "active").maybe_single().execute()
     if not conn or not conn.data:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active Google Health connection")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No active Google Health connection",
+        )
 
-    # Check if a sync is already running. If it has been running longer than
-    # SYNC_TIMEOUT_MINUTES it is assumed dead (server restarted mid-run) and
-    # is marked failed so this run can proceed.
-    running = db.table("sync_runs").select("id,started_at").eq("user_id", user_id).eq("status", "running").maybe_single().execute()
-    if running and running.data:
-        started_at = datetime.fromisoformat(running.data["started_at"].replace("Z", "+00:00"))
-        age = datetime.now(timezone.utc) - started_at
-        if age < timedelta(minutes=SYNC_TIMEOUT_MINUTES):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A sync is already in progress")
-        # Stale lock — clear it and proceed
-        now = datetime.now(timezone.utc).isoformat()
-        db.table("sync_runs").update({
-            "status": "failed",
-            "completed_at": now,
-            "error_message": "Marked failed - stuck running state, server likely restarted mid-run",
-        }).eq("id", running.data["id"]).execute()
-
-    background_tasks.add_task(SyncService.run_incremental, user_id)
-    return {"status": "started", "message": "Incremental sync triggered"}
+    # Optimistic dedupe via the job queue's unique index. A stuck sync_run
+    # row from a prior crash is no longer a blocker — the worker's
+    # visibility timeout handles crash recovery independently.
+    job_queue.enqueue(
+        queue="default",
+        job_type="incremental_sync",
+        payload={"user_id": user_id},
+        dedupe_key=f"incremental:{user_id}",
+    )
+    return {"status": "queued", "message": "Incremental sync enqueued"}
 
 
 @router.get("/status")
@@ -82,7 +90,10 @@ async def sync_history(
 ):
     """Get sync run history for the authenticated user."""
     if limit < 1 or limit > 100:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="limit must be between 1 and 100")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="limit must be between 1 and 100",
+        )
 
     db = get_db()
     user_id = user["id"]
@@ -96,10 +107,14 @@ async def sync_history(
 
 @router.post("/reconcile")
 async def trigger_reconcile(
-    background_tasks: BackgroundTasks,
+    request: Request,
     _: bool = Depends(verify_sync_secret),
 ):
     """Nightly reconcile sweep — re-fetches the last 30 days for all active users.
     Called by pg_cron; requires X-Sync-Secret header."""
-    background_tasks.add_task(SyncService.run_reconcile_all_users)
-    return {"status": "started", "message": "Nightly reconcile sweep triggered"}
+    job_queue.enqueue(
+        queue="default",
+        job_type="reconcile_sweep",
+        dedupe_key="reconcile_sweep",
+    )
+    return {"status": "queued", "message": "Nightly reconcile sweep enqueued"}

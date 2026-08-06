@@ -1,41 +1,57 @@
-import os
+import asyncio
 import logging
+import os
 import traceback
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-from slowapi import _rate_limit_exceeded_handler
 
-from app.api.routers import auth, sync, data, assistant, export, profile, memories
+from app.api.routers import assistant, auth, data, export, memories, profile, sync
 from app.config import get_settings
 from app.middleware import install_hardening
 from app.rate_limit import limiter
+from app.services import sync_jobs
+from app.services import worker as job_worker
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Manage app lifecycle events."""
-    # On startup, any sync_run left in 'running' state means the server was killed
-    # mid-sync. Mark them failed so they don't permanently block future cron runs.
+    """Manage app lifecycle events: start/stop the background job worker."""
+    # Register job handlers before the worker starts polling.
+    sync_jobs.register_all(job_worker.register_handler)
+
+    # Kick off the worker as a background asyncio task. When lifespan exits
+    # we signal it to stop and await its shutdown; the visibility timeout on
+    # in-flight jobs means any interrupted work is re-claimable by a fresh
+    # worker after the deadline elapses (no more blanket 'mark all running
+    # as failed' from the old code path).
+    stop_event = asyncio.Event()
+    worker_task = asyncio.create_task(
+        job_worker.run_forever(stop_event=stop_event),
+        name="job-worker",
+    )
+
     try:
-        from app.api.deps import get_db
-        from datetime import datetime, timezone
-        db = get_db()
-        now = datetime.now(timezone.utc).isoformat()
-        db.table("sync_runs").update({
-            "status": "failed",
-            "completed_at": now,
-            "error_message": "Marked failed - stuck running state, server likely restarted mid-run",
-        }).eq("status", "running").execute()
-    except Exception as e:
-        logger.warning("Startup stuck-run cleanup failed: %s", e)
-    yield
+        yield
+    finally:
+        stop_event.set()
+        try:
+            await asyncio.wait_for(worker_task, timeout=5)
+        except asyncio.TimeoutError:
+            logger.warning("Worker did not stop in time; cancelling")
+            worker_task.cancel()
+            try:
+                await worker_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 def create_app() -> FastAPI:
