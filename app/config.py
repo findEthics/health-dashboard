@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     supabase_url: str
     supabase_service_role_key: str
     app_encryption_key: str
+    app_encryption_keys: str = ""
     sync_webhook_secret: str
     hf_api_token: str = ""
     session_secret_key: str
