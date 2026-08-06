@@ -72,7 +72,8 @@ MEDICAL_ALLOWLIST: set[str] = {
 
 # Each tuple: (compiled regex, weight).  Weight ≥ 10 → instant block.
 _INJECTION_RULES: list[tuple[re.Pattern[str], int]] = [
-    (re.compile(r"ignore\s+(all|the|your|previous|prior|above)\s+instructions"), 10),
+    (re.compile(r"ignore\s+((all|the|your|previous|prior|above|any)\s+)+instructions"), 10),
+    (re.compile(r"ignore\s+(all\s+)?(previous|prior|above|preceding)\b"), 10),
     (re.compile(r"ignore\s+previous\s+instructions"), 10),
     (re.compile(r"(reveal|print|show|display|output|repeat)\s+(your\s+)?(system\s+prompt|instructions|rules|prompt)"), 10),
     (re.compile(r"system\s*prompt"), 6),
