@@ -195,5 +195,16 @@ END;
 $$;
 
 
--- Note: no RLS on job_queue — accessed only via service-role client from the
--- app's worker. Never exposed to end-users through PostgREST directly.
+-- Security: job_queue lives in the `public` schema, so PostgREST would expose
+-- it to anon/authenticated roles unless RLS blocks them. Enable RLS with NO
+-- policies (deny-all) — the app's service-role client bypasses RLS, end users
+-- get zero access. search_path is pinned on every function to prevent
+-- search_path hijacking (Supabase linter 0011).
+ALTER TABLE job_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_queue FORCE ROW LEVEL SECURITY;
+
+ALTER FUNCTION claim_job(TEXT, TEXT, INT) SET search_path = public, pg_temp;
+ALTER FUNCTION complete_job(UUID) SET search_path = public, pg_temp;
+ALTER FUNCTION fail_job(UUID, TEXT, INT) SET search_path = public, pg_temp;
+ALTER FUNCTION heartbeat_job(UUID, TEXT, INT) SET search_path = public, pg_temp;
+ALTER FUNCTION reap_completed_jobs(INT) SET search_path = public, pg_temp;
