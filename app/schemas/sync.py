@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Any, Optional, List
 from datetime import datetime
 
 
@@ -14,6 +14,7 @@ class SyncRunResponse(BaseModel):
     error_message: Optional[str] = None
     window_start: Optional[datetime] = None
     window_end: Optional[datetime] = None
+    details_json: Optional[dict[str, Any]] = None
 
 
 class SyncStatusResponse(BaseModel):

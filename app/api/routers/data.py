@@ -31,6 +31,25 @@ from app.schemas.data import (
 router = APIRouter(prefix="/api", tags=["data"])
 
 
+def _recompute_daily_workout_metrics(user_id: str, db, dates: list) -> None:
+    for d in set(dates):
+        date_str = d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)[:10]
+        rows = db.table("sessions").select("duration_minutes").eq(
+            "user_id", user_id
+        ).eq("session_type", "workout").gte(
+            "start_time", f"{date_str}T00:00:00"
+        ).lte("start_time", f"{date_str}T23:59:59").execute().data or []
+        count = len(rows)
+        minutes = round(sum(r["duration_minutes"] or 0 for r in rows), 1)
+        db.table("daily_metrics").upsert({
+            "user_id": user_id,
+            "metric_date": date_str,
+            "workout_count": count,
+            "workout_minutes_total": minutes,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }, on_conflict="user_id,metric_date").execute()
+
+
 def _parse_range(range_str: str) -> int:
     mapping = {"7d": 7, "30d": 30, "90d": 90, "180d": 180, "365d": 365, "all": 365}
     return mapping.get(range_str, 30)
@@ -244,6 +263,8 @@ async def create_workout(body: CreateWorkoutRequest, user: dict = Depends(get_cu
         "summary_json": {"activity_name": body.activity_name},
     }).execute()
 
+    _recompute_daily_workout_metrics(user_id, db, [body.start_time.date()])
+
     return WorkoutCreatedResponse(
         id=source_id,
         source_id=source_id,
@@ -265,6 +286,7 @@ async def update_workout(source_id: str, body: UpdateWorkoutRequest, user: dict 
         raise HTTPException(status_code=404, detail="Workout not found.")
 
     row = rows[0]
+    old_date = row["start_time"][:10]
     updates: dict = {}
 
     activity_name = body.activity_name if body.activity_name else None
@@ -287,6 +309,9 @@ async def update_workout(source_id: str, body: UpdateWorkoutRequest, user: dict 
     if updates:
         db.table("sessions").update(updates).eq("user_id", user["id"]).eq("source_id", source_id).execute()
 
+    new_date = body.start_time.date() if body.start_time else old_date
+    _recompute_daily_workout_metrics(user["id"], db, [old_date, new_date])
+
     updated = db.table("sessions").select(
         "source_id,title,start_time,end_time,duration_minutes,summary_json"
     ).eq("user_id", user["id"]).eq("source_id", source_id).execute().data[0]
@@ -306,7 +331,12 @@ async def delete_workout(source_id: str, user: dict = Depends(get_current_user))
     if not source_id.startswith("manual-"):
         raise HTTPException(status_code=403, detail="Only manually logged workouts can be deleted.")
     db = get_db()
-    db.table("sessions").delete().eq("user_id", user["id"]).eq("source_id", source_id).execute()
+    user_id = user["id"]
+    row = db.table("sessions").select("start_time").eq("user_id", user_id).eq("source_id", source_id).execute().data
+    affected_date = row[0]["start_time"][:10] if row else None
+    db.table("sessions").delete().eq("user_id", user_id).eq("source_id", source_id).execute()
+    if affected_date:
+        _recompute_daily_workout_metrics(user_id, db, [affected_date])
     return Response(status_code=204)
 
 

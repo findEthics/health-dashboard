@@ -42,6 +42,7 @@ class SyncService:
             end_date = now.strftime("%Y-%m-%d")
 
             records = 0
+            domain_results: dict = {}
             for _fetcher, _name in [
                 (SyncService._fetch_and_store_steps, "steps"),
                 (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
@@ -55,14 +56,31 @@ class SyncService:
                     n = await _fetcher(db, client, user_id, start_date, end_date)
                     logger.info("Backfill fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
                     records += n
+                    domain_results[_name] = {"status": "success", "records_processed": n, "error": None}
                 except Exception as _e:
                     logger.error("Non-fatal backfill error for %s: %s", _name, _e, exc_info=True)
+                    domain_results[_name] = {"status": "failed", "records_processed": 0, "error": str(_e)[:200]}
             await SyncService._compute_rolling_averages(db, user_id)
 
+            domains_failed = sum(1 for d in domain_results.values() if d["status"] == "failed")
+            total_domains = len(domain_results)
+            if domains_failed == 0:
+                final_status = "completed"
+            elif domains_failed == total_domains:
+                final_status = "failed"
+            else:
+                final_status = "partial"
+
             db.table("sync_runs").update({
-                "status": "completed",
+                "status": final_status,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "records_processed": records,
+                "details_json": {
+                    "domain_results": domain_results,
+                    "total_domains": total_domains,
+                    "domains_succeeded": total_domains - domains_failed,
+                    "domains_failed": domains_failed,
+                },
             }).eq("id", run_id).execute()
 
         except Exception as e:
@@ -142,6 +160,7 @@ class SyncService:
             end_date = now.strftime("%Y-%m-%d")
 
             records = 0
+            domain_results: dict = {}
             for _fetcher, _name in [
                 (SyncService._fetch_and_store_steps, "steps"),
                 (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
@@ -152,19 +171,36 @@ class SyncService:
             ]:
                 try:
                     n = await _fetcher(db, client, user_id, start_date, end_date)
-                    logger.info("Backfill fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
+                    logger.info("Incremental fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
                     records += n
+                    domain_results[_name] = {"status": "success", "records_processed": n, "error": None}
                 except Exception as _e:
-                    logger.error("Non-fatal backfill error for %s: %s", _name, _e, exc_info=True)
+                    logger.error("Non-fatal incremental error for %s: %s", _name, _e, exc_info=True)
+                    domain_results[_name] = {"status": "failed", "records_processed": 0, "error": str(_e)[:200]}
             await SyncService._compute_rolling_averages(db, user_id)
 
+            domains_failed = sum(1 for d in domain_results.values() if d["status"] == "failed")
+            total_domains = len(domain_results)
+            if domains_failed == 0:
+                final_status = "completed"
+            elif domains_failed == total_domains:
+                final_status = "failed"
+            else:
+                final_status = "partial"
+
             db.table("sync_runs").update({
-                "status": "completed",
+                "status": final_status,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "records_processed": records,
+                "details_json": {
+                    "domain_results": domain_results,
+                    "total_domains": total_domains,
+                    "domains_succeeded": total_domains - domains_failed,
+                    "domains_failed": domains_failed,
+                },
             }).eq("id", run_id).execute()
 
-            return {"run_id": run_id, "status": "completed", "records_processed": records}
+            return {"run_id": run_id, "status": final_status, "records_processed": records}
 
         except Exception as e:
             db.table("sync_runs").update({
@@ -588,6 +624,7 @@ class SyncService:
                 end_date = now.strftime("%Y-%m-%d")
 
                 records = 0
+                domain_results: dict = {}
                 for _fetcher, _name in [
                     (SyncService._fetch_and_store_steps, "steps"),
                     (SyncService._fetch_and_store_heart_rate_daily, "heart_rate_daily"),
@@ -600,18 +637,35 @@ class SyncService:
                         n = await _fetcher(db, client, user_id, start_date, end_date)
                         logger.info("Reconcile fetcher %s: %d records (%s to %s)", _name, n, start_date, end_date)
                         records += n
+                        domain_results[_name] = {"status": "success", "records_processed": n, "error": None}
                     except Exception as _e:
                         logger.error("Non-fatal reconcile error for %s user=%s: %s", _name, user_id, _e, exc_info=True)
+                        domain_results[_name] = {"status": "failed", "records_processed": 0, "error": str(_e)[:200]}
                 await SyncService._compute_rolling_averages(db, user_id)
 
+                domains_failed = sum(1 for d in domain_results.values() if d["status"] == "failed")
+                total_domains = len(domain_results)
+                if domains_failed == 0:
+                    final_status = "completed"
+                elif domains_failed == total_domains:
+                    final_status = "failed"
+                else:
+                    final_status = "partial"
+
                 db.table("sync_runs").update({
-                    "status": "completed",
+                    "status": final_status,
                     "completed_at": datetime.now(timezone.utc).isoformat(),
                     "records_processed": records,
+                    "details_json": {
+                        "domain_results": domain_results,
+                        "total_domains": total_domains,
+                        "domains_succeeded": total_domains - domains_failed,
+                        "domains_failed": domains_failed,
+                    },
                 }).eq("id", run_id).execute()
 
                 results["completed"] += 1
-                results["details"].append({"user_id": user_id, "status": "completed", "records_processed": records})
+                results["details"].append({"user_id": user_id, "status": final_status, "records_processed": records})
 
             except Exception as exc:
                 db.table("sync_runs").update({
