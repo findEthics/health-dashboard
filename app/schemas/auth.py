@@ -20,3 +20,13 @@ class DeleteDataResponse(BaseModel):
 
 class DeleteAccountResponse(BaseModel):
     status: str
+
+
+class DeleteConfirmation(BaseModel):
+    """Re-auth confirmation body for destructive operations.
+
+    The client must echo the literal string ``DELETE`` to proceed, preventing
+    accidental or CSRF-style one-click data destruction.
+    """
+
+    confirm: str
