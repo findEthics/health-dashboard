@@ -106,6 +106,7 @@ async def test_reconcile_completes_for_active_user():
         patch("app.services.sync_service.SyncService._fetch_and_store_sleep_sessions", new_callable=AsyncMock, return_value=2),
         patch("app.services.sync_service.SyncService._fetch_and_store_workout_sessions", new_callable=AsyncMock, return_value=1),
         patch("app.services.sync_service.SyncService._fetch_and_store_weight", new_callable=AsyncMock, return_value=4),
+        patch("app.services.sync_service.SyncService._fetch_and_store_body_fat", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._compute_rolling_averages", new_callable=AsyncMock),
         patch("app.services.sync_service.encrypt", return_value="enc-new-token"),
     ):
@@ -115,7 +116,7 @@ async def test_reconcile_completes_for_active_user():
     assert result["completed"] == 1
     assert result["failed"] == 0
     assert result["details"][0]["status"] == "completed"
-    assert result["details"][0]["records_processed"] == 25  # 5+3+10+2+1+4
+    assert result["details"][0]["records_processed"] == 15  # 5+3+2+1+4 (reconcile excludes intraday HR)
 
 
 @pytest.mark.asyncio
@@ -146,6 +147,7 @@ async def test_reconcile_records_failure_and_continues():
         patch("app.services.sync_service.SyncService._fetch_and_store_sleep_sessions", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._fetch_and_store_workout_sessions", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._fetch_and_store_weight", new_callable=AsyncMock, return_value=0),
+        patch("app.services.sync_service.SyncService._fetch_and_store_body_fat", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._compute_rolling_averages", new_callable=AsyncMock),
         patch("app.services.sync_service.encrypt", return_value="enc-new"),
     ):
@@ -174,6 +176,7 @@ async def test_reconcile_multiple_users_all_succeed():
         patch("app.services.sync_service.SyncService._fetch_and_store_sleep_sessions", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._fetch_and_store_workout_sessions", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._fetch_and_store_weight", new_callable=AsyncMock, return_value=0),
+        patch("app.services.sync_service.SyncService._fetch_and_store_body_fat", new_callable=AsyncMock, return_value=0),
         patch("app.services.sync_service.SyncService._compute_rolling_averages", new_callable=AsyncMock),
         patch("app.services.sync_service.encrypt", return_value="enc-new"),
     ):
@@ -205,8 +208,12 @@ def test_reconcile_endpoint_rejects_wrong_secret(client):
 
 
 def test_reconcile_endpoint_accepts_correct_secret(client):
-    with patch("app.services.sync_service.SyncService.run_reconcile_all_users", new_callable=AsyncMock):
+    with patch("app.api.routers.sync.job_queue.enqueue", return_value="job-123") as enq:
         resp = client.post("/api/sync/reconcile", headers={"X-Sync-Secret": "test-sync-secret"})
     assert resp.status_code == 200
     body = resp.json()
-    assert body["status"] == "started"
+    assert body["status"] == "queued"
+    enq.assert_called_once()
+    kwargs = enq.call_args.kwargs
+    assert kwargs["job_type"] == "reconcile_sweep"
+    assert kwargs["dedupe_key"] == "reconcile_sweep"
