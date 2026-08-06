@@ -141,8 +141,7 @@ def _score_rules(
     total = 0
     first_match: str | None = None
     for pattern, weight in rules:
-        flags = re.IGNORECASE if use_ignorecase else 0
-        if pattern.search(text) if not use_ignorecase else pattern.search(text):
+        if pattern.search(text):
             total += weight
             if first_match is None:
                 first_match = pattern.pattern
