@@ -139,16 +139,23 @@ async def google_oauth_callback(
 
     settings = get_settings()
 
+    # PKCE: retrieve the per-flow verifier set at /start; without it the
+    # exchange cannot complete against a challenge-bearing authorize request.
+    code_verifier = request.cookies.get("oauth_code_verifier")
+
     # Exchange code for tokens
     try:
         async with httpx.AsyncClient() as client:
-            token_resp = await client.post(GOOGLE_TOKEN_URL, data={
+            token_data = {
                 "code": code,
                 "client_id": settings.google_client_id,
                 "client_secret": settings.google_client_secret,
                 "redirect_uri": settings.google_redirect_uri,
                 "grant_type": "authorization_code",
-            })
+            }
+            if code_verifier:
+                token_data["code_verifier"] = code_verifier
+            token_resp = await client.post(GOOGLE_TOKEN_URL, data=token_data)
             if token_resp.status_code != 200:
                 return RedirectResponse(url="/connect?error=token_exchange_failed")
 

@@ -22,6 +22,40 @@ def test_callback_missing_code():
     assert resp.status_code in (302, 307)
     assert "error" in resp.headers["location"]
 
+
+def test_callback_sends_pkce_code_verifier():
+    """The token exchange must include the code_verifier from the start cookie,
+    otherwise PKCE is only half-wired and provides no protection."""
+    import httpx
+
+    captured = {}
+
+    class _Resp:
+        status_code = 400  # short-circuit after token POST; we only inspect the payload
+
+        def json(self):
+            return {}
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, data=None, **kw):
+            captured["data"] = data
+            return _Resp()
+
+    with patch.object(httpx, "AsyncClient", lambda *a, **k: _FakeClient()):
+        client.get(
+            "/api/auth/google/callback?code=abc&state=xyz",
+            cookies={"oauth_state": "xyz", "oauth_code_verifier": "the-verifier"},
+            allow_redirects=False,
+        )
+
+    assert captured["data"].get("code_verifier") == "the-verifier"
+
 def test_disconnect_unauthenticated():
     resp = client.post("/api/auth/disconnect")
     assert resp.status_code == 401
