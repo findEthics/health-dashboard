@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -14,6 +16,14 @@ from app.schemas.auth import AuthStatusResponse, DeleteAccountResponse, DeleteDa
 from app.services.encryption import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
+
+
+def _pkce_pair() -> tuple[str, str]:
+    """Generate a PKCE code-verifier / code-challenge (S256) pair."""
+    verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -38,7 +48,8 @@ async def google_oauth_start(request: Request):
     """Initiate Google OAuth flow."""
     settings = get_settings()
     state = secrets.token_urlsafe(32)
-    auth_url = _build_auth_url(settings, state)
+    verifier, challenge = _pkce_pair()
+    auth_url = _build_auth_url(settings, state, code_challenge=challenge)
 
     response = RedirectResponse(url=auth_url)
     response.set_cookie(
@@ -49,10 +60,18 @@ async def google_oauth_start(request: Request):
         secure=settings.secure_cookies,
         max_age=600,
     )
+    response.set_cookie(
+        "oauth_code_verifier",
+        verifier,
+        httponly=True,
+        samesite="lax",
+        secure=settings.secure_cookies,
+        max_age=600,
+    )
     return response
 
 
-def _build_auth_url(settings, state: str) -> str:
+def _build_auth_url(settings, state: str, *, code_challenge: str) -> str:
     """Build Google OAuth authorization URL."""
     params = {
         "client_id": settings.google_client_id,
@@ -62,6 +81,8 @@ def _build_auth_url(settings, state: str) -> str:
         "access_type": "offline",
         "prompt": "consent",
         "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
     }
     query = "&".join(f"{k}={v}" for k, v in params.items())
     return f"{GOOGLE_AUTH_URL}?{query}"
