@@ -1,0 +1,48 @@
+name: Sync to Hugging Face Space
+
+# Pushes the current `main` branch to the linked Hugging Face Space
+# (findEthics/health-dashboard) on every merge, and can be triggered manually.
+#
+# Setup:
+#   - GitHub repo Settings → Secrets and variables → Actions → new secret
+#     named HF_TOKEN, value = an HF write token scoped to this Space.
+#   - The Space must have this GitHub repository configured as a trusted
+#     publisher (already done in Space Settings → Linked repositories).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: sync-to-hf
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with full history
+        uses: actions/checkout@v4
+        with:
+          # Full history so HF sees real commits, not a shallow snapshot.
+          fetch-depth: 0
+          lfs: true
+
+      - name: Push to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "::error::HF_TOKEN secret is not set on this repo." >&2
+            exit 1
+          fi
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name  "github-actions[bot]"
+          # Use a token-authenticated URL; --force so GitHub `main` is the
+          # source of truth. Reconcile any HF-only commits into GitHub first;
+          # anything not on GitHub at push time will be overwritten.
+          git push --force \
+            "https://user:${HF_TOKEN}@huggingface.co/spaces/findEthics/health-dashboard" \
+            HEAD:main
