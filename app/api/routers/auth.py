@@ -1,4 +1,5 @@
 import secrets
+import logging
 import httpx
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +11,8 @@ from app.config import get_settings
 from app.api.deps import get_db, get_current_user
 from app.services.encryption import encrypt, decrypt
 from app.schemas.auth import AuthStatusResponse, DeleteDataResponse, DeleteAccountResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -193,8 +196,9 @@ async def google_oauth_callback(
             "session_token_hash": hash_session_token(session_token),
             "expires_at": session_expires.isoformat(),
         }).execute()
-    except Exception:
-        return RedirectResponse(url="/connect?error=session_creation_failed")
+    except Exception as exc:
+        logger.exception("session_creation_failed", extra={"user_id": user_id})
+        return RedirectResponse(url=f"/connect?error=session_creation_failed&reason={type(exc).__name__}")
 
     # Trigger initial backfill if first connection
     if is_first_connection:
