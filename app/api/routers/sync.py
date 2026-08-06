@@ -1,7 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from datetime import datetime, timezone, timedelta
 from app.api.deps import get_db, get_current_user, verify_sync_secret
-from app.rate_limit import limiter
 from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -10,7 +9,6 @@ SYNC_TIMEOUT_MINUTES = 10
 
 
 @router.post("/run")
-@limiter.limit("6/minute")
 async def trigger_sync(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -68,7 +66,7 @@ async def sync_status(user: dict = Depends(get_current_user)):
     user_id = user["id"]
 
     result = db.table("sync_runs").select(
-        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end"
+        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end, details_json"
     ).eq("user_id", user_id).order("started_at", desc=True).limit(1).maybe_single().execute()
 
     if not result or not result.data:
@@ -90,7 +88,7 @@ async def sync_history(
     user_id = user["id"]
 
     result = db.table("sync_runs").select(
-        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end"
+        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end, details_json"
     ).eq("user_id", user_id).order("started_at", desc=True).limit(limit).execute()
 
     return {"runs": result.data or [], "count": len(result.data or [])}

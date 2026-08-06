@@ -10,7 +10,7 @@ export function PrivacyPage() {
             ← Back to Home
           </Link>
           <h1 className="text-4xl font-bold text-white mt-4 mb-2">Privacy Policy</h1>
-          <p className="text-gray-400 text-sm">Last updated: June 6, 2026</p>
+          <p className="text-gray-400 text-sm">Last updated: June 16, 2026</p>
         </div>
 
         {/* Content */}
@@ -63,7 +63,7 @@ export function PrivacyPage() {
           <section>
             <h2 className="text-2xl font-bold text-white mb-4">2. How We Store and Protect Your Data</h2>
             <p className="text-gray-300 leading-relaxed mb-4">
-              <strong className="text-white">Database Storage:</strong> All your health data is stored in Supabase (a secure PostgreSQL-based platform). Data is only associated with your unique user ID and is protected by Row Level Security (RLS) policies, ensuring only you can access your own data.
+              <strong className="text-white">Database Storage:</strong> All your health data is stored in Supabase (a secure PostgreSQL-based platform). Data is only associated with your unique user ID. Access to your data is enforced in application code — every database query is scoped to your user ID, and our backend API requires an authenticated session for all requests.
             </p>
             <p className="text-gray-300 leading-relaxed mb-4">
               <strong className="text-white">OAuth Tokens:</strong> OAuth tokens from Google Health are encrypted and stored server-side. These tokens are never exposed to your browser and are only used by our backend to sync your health data.
@@ -72,7 +72,7 @@ export function PrivacyPage() {
               <strong className="text-white">Encryption:</strong> All data is transmitted over HTTPS. Sensitive credentials and tokens are encrypted at rest in our database.
             </p>
             <p className="text-gray-300 leading-relaxed">
-              <strong className="text-white">Access Control:</strong> Only our backend server can access your data. Your browser communicates only through our API, and database access is restricted to authenticated requests tied to your user account.
+              <strong className="text-white">Access Control:</strong> Only our backend server can access your data. Your browser communicates only through our API. All API endpoints require an authenticated session, and every database query is filtered to your user account.
             </p>
           </section>
 
@@ -83,16 +83,20 @@ export function PrivacyPage() {
               <strong className="text-white">Retention:</strong> We retain your health data as long as your account is active. Your data is synced and updated automatically during scheduled sync runs (typically every 3 hours).
             </p>
             <p className="text-gray-300 leading-relaxed mb-4">
-              <strong className="text-white">Your Deletion Rights:</strong> You can delete your data in two ways:
+              <strong className="text-white">Your Deletion Rights:</strong> You have three options in Settings:
             </p>
             <ul className="space-y-2 ml-4">
               <li className="text-gray-300 flex items-start gap-3">
                 <span className="text-brand-400 mt-1 shrink-0">•</span>
-                <span><strong className="text-white">Delete Health Data:</strong> Go to Settings and click "Delete health data" to remove all synced records while keeping your account active</span>
+                <span><strong className="text-white">Disconnect Google Health:</strong> Revokes your Google Health authorization and logs you out. Your previously synced health data remains stored in the application.</span>
               </li>
               <li className="text-gray-300 flex items-start gap-3">
                 <span className="text-brand-400 mt-1 shrink-0">•</span>
-                <span><strong className="text-white">Delete Account:</strong> Go to Settings and click "Delete account" to permanently delete your account, OAuth connection, and all associated health data</span>
+                <span><strong className="text-white">Delete Health Data:</strong> Permanently removes all synced health records, your profile, and personal health notes while keeping your account active. Also revokes your Google Health connection.</span>
+              </li>
+              <li className="text-gray-300 flex items-start gap-3">
+                <span className="text-brand-400 mt-1 shrink-0">•</span>
+                <span><strong className="text-white">Delete Account:</strong> Permanently deletes your account and all associated data.</span>
               </li>
             </ul>
             <p className="text-gray-300 leading-relaxed mt-4">
@@ -117,7 +121,7 @@ export function PrivacyPage() {
               </li>
               <li className="text-gray-300">
                 <strong className="text-white block">Hugging Face:</strong>
-                <span>We use Hugging Face infrastructure to host and deploy our application. Hugging Face's privacy practices are governed by their Privacy Policy.</span>
+                <span>We use Hugging Face to host and deploy our application. Additionally, when you use the AI assistant features (Morning Brief, Nightly Brief, and Chat), a summary of your recent health metrics, profile information, and personal health notes is sent to Hugging Face's AI inference service to generate responses. This data is transmitted over HTTPS but is processed by Hugging Face's servers. If you prefer not to share this data, do not use the AI assistant features. Hugging Face's privacy practices are governed by their Privacy Policy.</span>
               </li>
             </ul>
             <p className="text-gray-300 leading-relaxed mt-4">
@@ -178,7 +182,7 @@ export function PrivacyPage() {
               </li>
               <li className="text-gray-300 flex items-start gap-3">
                 <span className="text-brand-400 mt-1 shrink-0">•</span>
-                <span>Row Level Security (RLS) in Supabase to isolate user data</span>
+                <span>Application-level access control ensuring all queries are scoped to your authenticated user account</span>
               </li>
               <li className="text-gray-300 flex items-start gap-3">
                 <span className="text-brand-400 mt-1 shrink-0">•</span>

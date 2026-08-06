@@ -4,6 +4,8 @@ import { useNavigate, Link } from 'react-router-dom'
 import api, { deleteHealthData, deleteAccount } from '../lib/api'
 import { keys } from '../lib/queryKeys'
 import { LoadingState } from '../components/shared/LoadingState'
+import { useToast } from '../hooks/useToast'
+import { getErrorMessage } from '../lib/apiError'
 
 type ConfirmDialog = 'data' | 'account' | null
 
@@ -12,12 +14,7 @@ export function SettingsPage() {
   const navigate = useNavigate()
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>(null)
   const [confirmInput, setConfirmInput] = useState('')
-  const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null)
-
-  const showToast = (message: string, error = false) => {
-    setToast({ message, error })
-    setTimeout(() => setToast(null), 4000)
-  }
+  const { showToast, Toast } = useToast()
 
   const deleteDataMutation = useMutation({
     mutationFn: deleteHealthData,
@@ -69,6 +66,7 @@ export function SettingsPage() {
   const syncMutation = useMutation({
     mutationFn: () => api.post('/sync/run'),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.syncStatus }),
+    onError: (err) => showToast(getErrorMessage(err, 'Sync failed'), true),
   })
 
   const fmt = (dt: string | null) =>
@@ -250,12 +248,7 @@ export function SettingsPage() {
         </Link>
       </div>
 
-      {/* Toast */}
-      {toast && (
-        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg text-sm font-medium shadow-lg z-50 ${toast.error ? 'bg-red-800 text-red-100' : 'bg-gray-800 text-white'}`}>
-          {toast.message}
-        </div>
-      )}
+      {Toast}
     </div>
   )
 }

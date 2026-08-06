@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useUIStore } from '../../store/uiStore'
 import { useSyncStatus } from '../../hooks/useSyncStatus'
+import { useToast } from '../../hooks/useToast'
 import { AddWorkoutModal } from '../shared/AddWorkoutModal'
 import api from '../../lib/api'
 import { keys } from '../../lib/queryKeys'
+import { getErrorMessage } from '../../lib/apiError'
 
 const RANGES = ['7d', '30d', '90d', '180d', '365d', 'all'] as const
 
@@ -13,10 +15,12 @@ export function TopBar() {
   const { data: sync } = useSyncStatus()
   const qc = useQueryClient()
   const [showAddWorkout, setShowAddWorkout] = useState(false)
+  const { showToast, Toast } = useToast()
 
   const syncMutation = useMutation({
     mutationFn: () => api.post('/sync/run'),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.syncStatus }),
+    onError: (err) => showToast(getErrorMessage(err, 'Sync failed'), true),
   })
 
   const handleDisconnect = async () => {
@@ -90,6 +94,7 @@ export function TopBar() {
         </button>
       </div>
       {showAddWorkout && <AddWorkoutModal onClose={() => setShowAddWorkout(false)} />}
+      {Toast}
     </header>
   )
 }
