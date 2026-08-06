@@ -1,10 +1,10 @@
 """Tests for Google API retry logic in google_fitness_client._with_retry."""
-import asyncio
-import pytest
-import httpx
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
-from app.services.google_fitness_client import _with_retry, _MAX_RETRIES, _RETRYABLE_STATUSES
+import httpx
+import pytest
+
+from app.services.google_fitness_client import _MAX_RETRIES, _RETRYABLE_STATUSES, _with_retry
 
 
 def _make_response(status_code: int, json_body: dict | None = None) -> httpx.Response:

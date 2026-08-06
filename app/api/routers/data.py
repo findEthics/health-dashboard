@@ -1,31 +1,31 @@
 import uuid
-from datetime import datetime, timezone, timedelta
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query, Body, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+
 from app.api.deps import get_current_user, get_db
-from app.services.data_queries import (
-    get_sleep_summary,
-    get_steps_summary,
-    get_hr_summary,
-    get_weight_summary,
-)
 from app.schemas.data import (
     BodyFatPoint,
-    DailyMetricPoint,
-    IntradayPoint,
-    OverviewResponse,
-    StepsDailyResponse,
-    StepsIntradayResponse,
-    HeartDailyResponse,
-    HeartIntradayResponse,
-    WorkoutsResponse,
-    SleepResponse,
-    WeightResponse,
     CorrelationsResponse,
     CreateWorkoutRequest,
-    WorkoutCreatedResponse,
+    DailyMetricPoint,
+    HeartDailyResponse,
+    HeartIntradayResponse,
+    IntradayPoint,
+    OverviewResponse,
+    SleepResponse,
+    StepsDailyResponse,
+    StepsIntradayResponse,
     UpdateWorkoutRequest,
+    WeightResponse,
+    WorkoutCreatedResponse,
+    WorkoutsResponse,
+)
+from app.services.data_queries import (
+    get_hr_summary,
+    get_sleep_summary,
+    get_weight_summary,
 )
 
 router = APIRouter(prefix="/api", tags=["data"])

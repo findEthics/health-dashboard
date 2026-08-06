@@ -1,8 +1,9 @@
 from functools import lru_cache
 from hashlib import sha256
 
-from fastapi import Request, HTTPException, status
-from supabase import create_client, Client
+from fastapi import HTTPException, Request, status
+from supabase import Client, create_client
+
 from app.config import get_settings
 
 

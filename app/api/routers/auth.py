@@ -1,16 +1,17 @@
-import secrets
 import logging
-import httpx
+import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response, BackgroundTasks, HTTPException
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
-from app.rate_limit import limiter
+from app.api.deps import get_current_user, get_db
 from app.config import get_settings
-from app.api.deps import get_db, get_current_user
-from app.services.encryption import encrypt, decrypt
-from app.schemas.auth import AuthStatusResponse, DeleteDataResponse, DeleteAccountResponse
+from app.rate_limit import limiter
+from app.schemas.auth import AuthStatusResponse, DeleteAccountResponse, DeleteDataResponse
+from app.services.encryption import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +71,9 @@ def _build_auth_url(settings, state: str) -> str:
 async def google_oauth_callback(
     request: Request,
     background_tasks: BackgroundTasks,
-    code: str = None,
-    state: str = None,
-    error: str = None,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
 ):
     """
     Handle Google OAuth callback.
@@ -237,7 +238,6 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
 
     Revokes refresh token and deletes session.
     """
-    settings = get_settings()
     db = get_db()
     user_id = user["id"]
 
@@ -356,7 +356,7 @@ async def auth_status(user: dict = Depends(get_current_user)):
     user_id = user["id"]
 
     try:
-        conn = db.table("oauth_connections").select(
+        conn: Any = db.table("oauth_connections").select(
             "scopes_granted, status"
         ).eq(
             "user_id", user_id
@@ -367,7 +367,7 @@ async def auth_status(user: dict = Depends(get_current_user)):
         conn = {"data": None}
 
     try:
-        last_sync = db.table("sync_runs").select(
+        last_sync: Any = db.table("sync_runs").select(
             "completed_at"
         ).eq(
             "user_id", user_id

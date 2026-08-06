@@ -1,5 +1,5 @@
-import pytest
-from app.services.encryption import encrypt, decrypt
+from app.services.encryption import decrypt, encrypt
+
 
 def test_round_trip():
     plaintext = "my-secret-refresh-token-abc123"

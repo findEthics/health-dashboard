@@ -1,6 +1,7 @@
-from pydantic import BaseModel
-from typing import Any, Optional, List
 from datetime import datetime
+from typing import Any, List, Optional
+
+from pydantic import BaseModel
 
 
 class SyncRunResponse(BaseModel):

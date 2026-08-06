@@ -1,9 +1,10 @@
-import pytest
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
-from datetime import datetime, timezone
 
+import pytest
+
+from app.services.alerting import _deliver_alert, build_alert_payload, send_token_refresh_alert
 from app.services.exceptions import TokenRefreshError
-from app.services.alerting import build_alert_payload, send_token_refresh_alert, _deliver_alert
 
 
 class TestBuildAlertPayload:

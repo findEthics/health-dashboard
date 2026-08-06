@@ -1,4 +1,4 @@
 """API routers package"""
-from . import auth, data, assistant
+from . import assistant, auth, data
 
 __all__ = ["auth", "data", "assistant"]

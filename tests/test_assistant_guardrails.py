@@ -1,7 +1,7 @@
 import pytest
-from app.services.guardrails import check_input, check_output, SAFE_REFUSAL
-from app.services.assistant_provider import MockProvider
 
+from app.services.assistant_provider import MockProvider
+from app.services.guardrails import SAFE_REFUSAL, check_input, check_output
 
 # ── Input guardrail tests ──────────────────────────────────────────────────────
 
