@@ -6,8 +6,14 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi import _rate_limit_exceeded_handler
+
 from app.api.routers import auth, sync, data, assistant, export, profile, memories
 from app.config import get_settings
+from app.middleware import install_hardening
+from app.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
 
@@ -43,15 +49,32 @@ def create_app() -> FastAPI:
         redoc_url="/api/redoc",
     )
 
+    # ---- Rate limiting (must be attached before routers use limiter.limit) ----
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_middleware(SlowAPIMiddleware)
+
+    # ---- Security headers + TrustedHost ----
+    install_hardening(app, debug=settings.debug)
+
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
+        # Log full detail server-side, but never echo it to the client — the old
+        # behaviour leaked internal exception messages (which for supabase-py
+        # commonly include table/column names and occasionally token fragments).
         logger.error("Unhandled exception: %s\n%s", exc, traceback.format_exc())
-        return JSONResponse(status_code=500, content={"detail": f"Internal error: {type(exc).__name__}: {exc}"})
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
-    # Configure CORS
+    # Configure CORS. Frontend origin is configurable via env for prod.
+    cors_origins_env = os.getenv("CORS_ALLOW_ORIGINS", "").strip()
+    if cors_origins_env:
+        cors_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
+    else:
+        cors_origins = ["http://localhost:5173", "http://localhost:7860"]
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://localhost:7860"],
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -65,6 +88,11 @@ def create_app() -> FastAPI:
     app.include_router(export.router)
     app.include_router(profile.router)
     app.include_router(memories.router)
+
+    # Health check — useful for the Space's health probe and for smoke tests.
+    @app.get("/api/health", include_in_schema=False)
+    async def _health():
+        return {"status": "ok"}
 
     # Serve frontend static files
     static_dir = os.path.join(os.path.dirname(__file__), "..", "static")

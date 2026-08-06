@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from datetime import datetime, timezone, date, timedelta
 import asyncio
@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from app.api.deps import get_current_user, get_db
+from app.rate_limit import limiter
 from app.schemas.assistant import (
     AssistantChatRequest,
     AssistantChartRequest,
@@ -197,7 +198,8 @@ async def _extract_and_save_memories(user_id: str, user_message: str, assistant_
 
 
 @router.post("/chat", response_model=AssistantResponse)
-async def chat(body: AssistantChatRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
+@limiter.limit("20/minute")
+async def chat(request: Request, body: AssistantChatRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Chat with health insights assistant about recent data."""
     input_check = check_input(body.message)
     if not input_check.allowed:
@@ -245,7 +247,8 @@ async def chat(body: AssistantChatRequest, user: dict = Depends(get_current_user
 
 
 @router.post("/morning-brief", response_model=AssistantResponse)
-async def morning_brief(user: dict = Depends(get_current_user), db=Depends(get_db)):
+@limiter.limit("10/minute")
+async def morning_brief(request: Request, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get morning health brief for today."""
     import calendar
 
@@ -269,7 +272,8 @@ async def morning_brief(user: dict = Depends(get_current_user), db=Depends(get_d
 
 
 @router.post("/nightly-brief", response_model=AssistantResponse)
-async def nightly_brief(user: dict = Depends(get_current_user), db=Depends(get_db)):
+@limiter.limit("10/minute")
+async def nightly_brief(request: Request, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get nightly health brief for today."""
     import calendar
 
@@ -293,7 +297,8 @@ async def nightly_brief(user: dict = Depends(get_current_user), db=Depends(get_d
 
 
 @router.post("/weekly-plan", response_model=AssistantResponse)
-async def weekly_plan(user: dict = Depends(get_current_user), db=Depends(get_db)):
+@limiter.limit("10/minute")
+async def weekly_plan(request: Request, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get weekly health plan and coaching insights."""
     today = date.today()
     system_base = _load_prompt("system_base.txt")
@@ -312,7 +317,8 @@ async def weekly_plan(user: dict = Depends(get_current_user), db=Depends(get_db)
 
 
 @router.post("/explain-chart", response_model=AssistantResponse)
-async def explain_chart(body: AssistantChartRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
+@limiter.limit("20/minute")
+async def explain_chart(request: Request, body: AssistantChartRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get AI explanation for a specific chart."""
     input_check = check_input(f"{body.chart_type}")
     if not input_check.allowed:

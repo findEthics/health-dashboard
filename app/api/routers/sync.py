@@ -1,6 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from datetime import datetime, timezone, timedelta
 from app.api.deps import get_db, get_current_user, verify_sync_secret
+from app.rate_limit import limiter
 from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -9,6 +10,7 @@ SYNC_TIMEOUT_MINUTES = 10
 
 
 @router.post("/run")
+@limiter.limit("6/minute")
 async def trigger_sync(
     request: Request,
     background_tasks: BackgroundTasks,

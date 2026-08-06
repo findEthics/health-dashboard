@@ -1,8 +1,11 @@
 import secrets
 import httpx
 from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, Request, Response, BackgroundTasks, HTTPException
 from fastapi.responses import RedirectResponse
+
+from app.rate_limit import limiter
 from app.config import get_settings
 from app.api.deps import get_db, get_current_user
 from app.services.encryption import encrypt, decrypt
@@ -26,6 +29,7 @@ GOOGLE_SCOPES = [
 
 
 @router.get("/google/start")
+@limiter.limit("30/minute")
 async def google_oauth_start(request: Request):
     """Initiate Google OAuth flow."""
     settings = get_settings()
@@ -179,9 +183,14 @@ async def google_oauth_callback(
     session_expires = datetime.now(timezone.utc) + timedelta(days=settings.session_expire_days)
 
     try:
+        from app.api.deps import hash_session_token
         db.table("app_sessions").insert({
             "user_id": user_id,
-            "session_token": session_token,
+            # Store the sha256 hash so a DB read cannot be replayed as a live
+            # cookie. Legacy `session_token` column is left NULL for new rows;
+            # deps.get_current_user() still validates old plaintext rows during
+            # rollout so existing users are not logged out.
+            "session_token_hash": hash_session_token(session_token),
             "expires_at": session_expires.isoformat(),
         }).execute()
     except Exception:
@@ -258,9 +267,11 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
     # Delete session
     session_token = request.cookies.get("health_session")
     if session_token:
+        from app.api.deps import hash_session_token
+        token_hash = hash_session_token(session_token)
         try:
-            db.table("app_sessions").delete().eq(
-                "session_token", session_token
+            db.table("app_sessions").delete().or_(
+                f"session_token_hash.eq.{token_hash},session_token.eq.{session_token}"
             ).execute()
         except Exception:
             pass
@@ -274,7 +285,8 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
 
 
 @router.delete("/data", response_model=DeleteDataResponse)
-async def delete_health_data(user: dict = Depends(get_current_user)):
+@limiter.limit("5/hour")
+async def delete_health_data(request: Request, user: dict = Depends(get_current_user)):
     """Delete all health data for the current user, preserving account and OAuth connection."""
     db = get_db()
     user_id = user["id"]
@@ -300,6 +312,7 @@ async def delete_health_data(user: dict = Depends(get_current_user)):
 
 
 @router.delete("/account", response_model=DeleteAccountResponse)
+@limiter.limit("5/hour")
 async def delete_account(request: Request, user: dict = Depends(get_current_user)):
     """Delete the user account and all associated data, then clear session."""
     db = get_db()
@@ -313,8 +326,12 @@ async def delete_account(request: Request, user: dict = Depends(get_current_user
     # Best-effort session cleanup (user row cascade already dropped app_sessions)
     session_token = request.cookies.get("health_session")
     if session_token:
+        from app.api.deps import hash_session_token
+        token_hash = hash_session_token(session_token)
         try:
-            db.table("app_sessions").delete().eq("session_token", session_token).execute()
+            db.table("app_sessions").delete().or_(
+                f"session_token_hash.eq.{token_hash},session_token.eq.{session_token}"
+            ).execute()
         except Exception:
             pass
 
