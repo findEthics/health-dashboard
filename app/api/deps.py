@@ -1,27 +1,40 @@
-from typing import Optional
+from functools import lru_cache
+from hashlib import sha256
+
 from fastapi import Request, HTTPException, status
 from supabase import create_client, Client
 from app.config import get_settings
 
 
-def get_db() -> Client:
-    """Get Supabase client instance."""
+@lru_cache(maxsize=1)
+def _cached_db_client() -> Client:
+    """Build the Supabase client once and reuse it across requests.
+
+    supabase-py's client is safe to share across requests (it wraps stateless
+    HTTPX/GoTrue clients). Rebuilding it per request was creating a new TLS
+    session and DNS lookup every hit — a real hot-path cost under load.
+    """
     settings = get_settings()
     return create_client(settings.supabase_url, settings.supabase_service_role_key)
+
+
+def get_db() -> Client:
+    """FastAPI dependency: returns the cached Supabase client."""
+    return _cached_db_client()
+
+
+def hash_session_token(token: str) -> str:
+    """Return the storage form of a session token.
+
+    We keep only sha256(token) in the DB so a database read cannot be replayed
+    as an active session cookie. The raw token lives only in the user's cookie.
+    """
+    return sha256(token.encode("utf-8")).hexdigest()
 
 
 async def get_current_user(request: Request) -> dict:
     """
     Read health_session cookie, validate against app_sessions, return user dict.
-
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        User dictionary from database
-
-    Raises:
-        HTTPException: If not authenticated or session expired
     """
     session_token = request.cookies.get("health_session")
     if not session_token:
@@ -31,22 +44,26 @@ async def get_current_user(request: Request) -> dict:
         )
 
     db = get_db()
+    token_hash = hash_session_token(session_token)
 
     try:
+        # Try the hashed column first (new sessions post-migration 018).
+        # Fall back to legacy plaintext column for any sessions issued before
+        # rollout so users aren't logged out on deploy.
         result = db.table("app_sessions").select(
             "*, users(*)"
-        ).eq(
-            "session_token", session_token
+        ).or_(
+            f"session_token_hash.eq.{token_hash},session_token.eq.{session_token}"
         ).gt(
             "expires_at", "now()"
         ).maybe_single().execute()
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session validation failed"
         )
 
-    if not result.data:
+    if not result or not result.data:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session expired or invalid"
@@ -63,18 +80,7 @@ async def get_current_user(request: Request) -> dict:
 
 
 async def verify_sync_secret(request: Request) -> bool:
-    """
-    Validate X-Sync-Secret header for cron-triggered endpoints.
-
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        True if secret is valid
-
-    Raises:
-        HTTPException: If secret is invalid or missing
-    """
+    """Validate X-Sync-Secret header for cron-triggered endpoints."""
     settings = get_settings()
     secret = request.headers.get("X-Sync-Secret")
     if not secret or secret != settings.sync_webhook_secret:
