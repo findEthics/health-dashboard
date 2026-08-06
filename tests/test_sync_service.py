@@ -1,5 +1,7 @@
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
 from app.services.sync_service import SyncService
 
 
@@ -269,11 +271,6 @@ async def test_fetch_and_store_weight_with_data():
 def _make_incremental_db(run_id="run-1"):
     """Mock DB for run_incremental: tracks update calls on sync_runs."""
     update_calls = []
-    # Track how many times sync_runs has been selected so the first call
-    # (last_run lookup, maybe_single) returns None and the second (status
-    # check for running lock, maybe_single) also returns None.
-    sync_runs_select_count = [0]
-
     class _UpdateChain:
         def __init__(self, data):
             self._data = data

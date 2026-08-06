@@ -1,21 +1,21 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
-from datetime import datetime, timezone, date, timedelta
 import asyncio
-import uuid
 import json
+import uuid
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import get_current_user, get_db
 from app.rate_limit import limiter
 from app.schemas.assistant import (
-    AssistantChatRequest,
     AssistantChartRequest,
+    AssistantChatRequest,
     AssistantResponse,
 )
 from app.services.assistant_context_builder import build_context
-from app.services.embedding_service import generate_embedding
 from app.services.assistant_provider import get_provider
+from app.services.embedding_service import generate_embedding
 from app.services.guardrails import check_input, check_output
 
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])

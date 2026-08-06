@@ -3,15 +3,15 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime, timezone, timedelta
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from app.services.google_fitness_client import GoogleHealthClient
-from app.services.encryption import encrypt
-from app.services.exceptions import TokenRefreshError
-from app.services.alerting import send_token_refresh_alert
 from app.api.deps import get_db
 from app.config import get_settings
+from app.services.alerting import send_token_refresh_alert
+from app.services.encryption import encrypt
+from app.services.exceptions import TokenRefreshError
+from app.services.google_fitness_client import GoogleHealthClient
 
 logger = logging.getLogger(__name__)
 
@@ -559,7 +559,7 @@ class SyncService:
         """
         db = get_db()
         users = await SyncService.get_all_active_users(db)
-        results = {"total": len(users), "completed": 0, "failed": 0, "skipped": 0, "details": []}
+        results: dict[str, Any] = {"total": len(users), "completed": 0, "failed": 0, "skipped": 0, "details": []}
 
         for user_row in users:
             user_id = user_row["id"]
@@ -683,7 +683,7 @@ class SyncService:
         """Hourly incremental sweep: run incremental sync for every active user."""
         db = get_db()
         users = await SyncService.get_all_active_users(db)
-        results = {"total": len(users), "completed": 0, "failed": 0, "skipped": 0, "details": []}
+        results: dict[str, Any] = {"total": len(users), "completed": 0, "failed": 0, "skipped": 0, "details": []}
 
         for user_row in users:
             user_id = user_row["id"]

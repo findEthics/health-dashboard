@@ -13,7 +13,6 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 
-
 # Default CSP — deliberately conservative for an SPA served from the same
 # origin as the API. Loosen via env if the frontend adds inline scripts, HF
 # analytics, etc. (script-src 'self' works because Vite emits hashed assets.)

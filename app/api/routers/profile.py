@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
+
 from app.api.deps import get_current_user, get_db
 from app.schemas.profile import UserProfile, UserProfileUpdate
-from datetime import datetime, timezone
 
 router = APIRouter(prefix="/api/user", tags=["profile"])
 

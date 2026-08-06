@@ -1,18 +1,20 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
 from supabase import Client
-from app.services.embedding_service import generate_embedding
+
 from app.services.data_queries import (
-    get_sleep_summary,
-    get_steps_summary,
-    get_hr_summary,
-    get_weight_summary,
     get_last_sleep as shared_get_last_sleep,
 )
+from app.services.data_queries import (
+    get_sleep_summary,
+)
+from app.services.embedding_service import generate_embedding
 
 
 async def build_context(user_id: str, mode: str, params: dict, db: Client) -> dict:
     now = datetime.now(timezone.utc)
-    context = {
+    context: dict[str, Any] = {
         "generated_at": now.isoformat(),
         "mode": mode,
         "windows": {},
@@ -181,7 +183,7 @@ async def _get_user_memories(db: Client, user_id: str, query: str | None = None)
         try:
             embedding = await generate_embedding(query)
             if embedding:
-                result = db.rpc("search_user_memories", {
+                result: Any = db.rpc("search_user_memories", {
                     "p_user_id": user_id,
                     "p_embedding": embedding,
                     "p_limit": 10,

@@ -1,7 +1,8 @@
-import json
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 from fastapi.testclient import TestClient
+
 from app.main import app
 
 client = TestClient(app, raise_server_exceptions=False)
@@ -111,7 +112,7 @@ def test_export_unknown_metric():
 # ---------------------------------------------------------------------------
 
 def _json_export_test(metric: str, db_mock):
-    from app.api.deps import get_current_user, get_db
+    from app.api.deps import get_current_user
     app.dependency_overrides[get_current_user] = lambda: _make_session_mock()
     with patch("app.api.routers.export.get_db", return_value=db_mock):
         resp = client.get(f"/api/export/{metric}?format=json&range=7d")

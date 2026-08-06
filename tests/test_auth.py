@@ -1,6 +1,7 @@
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
+
 from fastapi.testclient import TestClient
+
 from app.main import app
 
 client = TestClient(app, raise_server_exceptions=False)
@@ -66,7 +67,6 @@ def test_delete_data_success():
     with patch("app.api.routers.auth.get_db", return_value=db_mock), \
          patch("app.api.deps.get_db", return_value=db_mock), \
          patch("app.api.routers.auth.get_current_user", return_value=_user_dep()):
-        from app.api.routers.auth import delete_health_data
         app.dependency_overrides[__import__("app.api.deps", fromlist=["get_current_user"]).get_current_user] = _user_dep
 
         resp = client.delete("/api/auth/data", cookies={"health_session": "tok"})
@@ -108,7 +108,7 @@ def test_delete_data_preserves_account_tables():
     app.dependency_overrides[get_current_user] = _user_dep
 
     with patch("app.api.routers.auth.get_db", return_value=db):
-        resp = client.delete("/api/auth/data", cookies={"health_session": "tok"})
+        client.delete("/api/auth/data", cookies={"health_session": "tok"})
 
     app.dependency_overrides.clear()
 

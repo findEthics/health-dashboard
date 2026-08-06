@@ -2,9 +2,11 @@ import asyncio
 import hashlib
 import logging
 import random
-import httpx
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Coroutine, List
+
+import httpx
+
 from app.services.exceptions import TokenRefreshError
 
 logger = logging.getLogger(__name__)
@@ -143,7 +145,7 @@ async def _with_retry(fn: Callable[[], Coroutine[Any, Any, httpx.Response]]) -> 
             isinstance(last_exc, httpx.HTTPStatusError)
             and last_exc.response.status_code == 429
         )
-        if is_429:
+        if is_429 and isinstance(last_exc, httpx.HTTPStatusError):
             retry_after = _parse_retry_after(last_exc.response)
             if retry_after is not None:
                 delay = max(retry_after, _429_BASE_DELAY * (2 ** attempt))
@@ -508,8 +510,8 @@ class GoogleHealthClient:
 
     @staticmethod
     async def refresh_access_token(encrypted_refresh_token: str) -> str:
-        from app.services.encryption import decrypt
         from app.config import get_settings
+        from app.services.encryption import decrypt
         settings = get_settings()
         refresh_token = decrypt(encrypted_refresh_token)
         async with httpx.AsyncClient(timeout=30.0) as client:

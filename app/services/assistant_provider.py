@@ -1,5 +1,6 @@
 import re
-from typing import TypedDict, Protocol, runtime_checkable
+from typing import Protocol, TypedDict, runtime_checkable
+
 from app.config import get_settings
 
 HF_MODEL_ID = "Qwen/Qwen3-8B"
@@ -39,8 +40,9 @@ class HuggingFaceProvider:
         context: dict,
         max_tokens: int = 800,
     ) -> AssistantResponse:
-        import json
         import asyncio
+        import json
+
         from huggingface_hub import InferenceClient
 
         context_str = json.dumps(context, default=str)

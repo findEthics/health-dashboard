@@ -1,10 +1,10 @@
 """Tests for nightly reconcile sweep — SyncService.run_reconcile_all_users and /api/sync/reconcile endpoint."""
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.services.sync_service import SyncService
-
 
 # ---------------------------------------------------------------------------
 # Helpers

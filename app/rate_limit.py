@@ -22,7 +22,7 @@ def _default_limits() -> list[str]:
 
 limiter = Limiter(
     key_func=get_remote_address,
-    default_limits=_default_limits(),
+    default_limits=_default_limits(),  # type: ignore[arg-type]
     storage_uri=os.getenv("RATE_LIMIT_STORAGE_URI", "memory://"),
     headers_enabled=True,
 )
