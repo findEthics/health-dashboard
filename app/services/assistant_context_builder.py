@@ -10,6 +10,7 @@ from app.services.data_queries import (
     get_sleep_summary,
 )
 from app.services.embedding_service import generate_embedding
+from app.services.guardrails import sanitize_untrusted_text
 
 
 async def build_context(user_id: str, mode: str, params: dict, db: Client) -> dict:
@@ -189,7 +190,7 @@ async def _get_user_memories(db: Client, user_id: str, query: str | None = None)
                     "p_limit": 10,
                 }).execute()
                 if result.data:
-                    return result.data
+                    return _sanitize_memories(result.data)
         except Exception:
             pass
     # Recency fallback
@@ -197,9 +198,25 @@ async def _get_user_memories(db: Client, user_id: str, query: str | None = None)
         result = db.table("user_memories").select(
             "id,content,category,created_at"
         ).eq("user_id", user_id).order("created_at", desc=True).limit(20).execute()
-        return result.data or []
+        return _sanitize_memories(result.data or [])
     except Exception:
         return []
+
+
+def _sanitize_memories(rows: list) -> list:
+    """Defang injection attempts in user-authored memory content (#13)."""
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("content"), str):
+            row["content"] = sanitize_untrusted_text(row["content"])
+    return rows
+
+
+# Free-text profile fields that are user-authored and therefore untrusted.
+_UNTRUSTED_PROFILE_FIELDS = (
+    "weekly_schedule",
+    "short_term_goals",
+    "long_term_goals",
+)
 
 
 def _get_user_profile(db: Client, user_id: str) -> dict:
@@ -209,6 +226,10 @@ def _get_user_profile(db: Client, user_id: str) -> dict:
         ).eq("user_id", user_id).maybe_single().execute()
         if result is None or result.data is None:
             return {}
-        return result.data
+        data = result.data
+        for field in _UNTRUSTED_PROFILE_FIELDS:
+            if isinstance(data.get(field), str):
+                data[field] = sanitize_untrusted_text(data[field])
+        return data
     except Exception:
         return {}
