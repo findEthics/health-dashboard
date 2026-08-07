@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -10,10 +12,42 @@ from fastapi.responses import RedirectResponse
 from app.api.deps import get_current_user, get_db
 from app.config import get_settings
 from app.rate_limit import limiter
-from app.schemas.auth import AuthStatusResponse, DeleteAccountResponse, DeleteDataResponse
+from app.schemas.auth import (
+    AuthStatusResponse,
+    DeleteAccountResponse,
+    DeleteConfirmation,
+    DeleteDataResponse,
+)
 from app.services.encryption import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
+
+
+def _pkce_pair() -> tuple[str, str]:
+    """Generate a PKCE code-verifier / code-challenge (S256) pair."""
+    verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def _require_delete_confirmation(body: DeleteConfirmation) -> None:
+    """Reject destructive ops unless the client echoes the literal 'DELETE'."""
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=400, detail="confirmation_required")
+
+
+def _write_deletion_audit(db: Any, user_id: str, action: str, request: Request) -> None:
+    """Best-effort audit record for a destructive operation (GDPR accountability)."""
+    try:
+        db.table("deletion_audit_log").insert({
+            "user_id": user_id,
+            "action": action,
+            "ip": request.client.host if request.client else None,
+            "user_agent": request.headers.get("user-agent"),
+        }).execute()
+    except Exception:
+        logger.exception("Failed to write deletion audit record for user %s", user_id)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -38,7 +72,8 @@ async def google_oauth_start(request: Request):
     """Initiate Google OAuth flow."""
     settings = get_settings()
     state = secrets.token_urlsafe(32)
-    auth_url = _build_auth_url(settings, state)
+    verifier, challenge = _pkce_pair()
+    auth_url = _build_auth_url(settings, state, code_challenge=challenge)
 
     response = RedirectResponse(url=auth_url)
     response.set_cookie(
@@ -49,10 +84,18 @@ async def google_oauth_start(request: Request):
         secure=settings.secure_cookies,
         max_age=600,
     )
+    response.set_cookie(
+        "oauth_code_verifier",
+        verifier,
+        httponly=True,
+        samesite="lax",
+        secure=settings.secure_cookies,
+        max_age=600,
+    )
     return response
 
 
-def _build_auth_url(settings, state: str) -> str:
+def _build_auth_url(settings, state: str, *, code_challenge: str) -> str:
     """Build Google OAuth authorization URL."""
     params = {
         "client_id": settings.google_client_id,
@@ -62,6 +105,8 @@ def _build_auth_url(settings, state: str) -> str:
         "access_type": "offline",
         "prompt": "consent",
         "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
     }
     query = "&".join(f"{k}={v}" for k, v in params.items())
     return f"{GOOGLE_AUTH_URL}?{query}"
@@ -94,16 +139,23 @@ async def google_oauth_callback(
 
     settings = get_settings()
 
+    # PKCE: retrieve the per-flow verifier set at /start; without it the
+    # exchange cannot complete against a challenge-bearing authorize request.
+    code_verifier = request.cookies.get("oauth_code_verifier")
+
     # Exchange code for tokens
     try:
         async with httpx.AsyncClient() as client:
-            token_resp = await client.post(GOOGLE_TOKEN_URL, data={
+            token_data = {
                 "code": code,
                 "client_id": settings.google_client_id,
                 "client_secret": settings.google_client_secret,
                 "redirect_uri": settings.google_redirect_uri,
                 "grant_type": "authorization_code",
-            })
+            }
+            if code_verifier:
+                token_data["code_verifier"] = code_verifier
+            token_resp = await client.post(GOOGLE_TOKEN_URL, data=token_data)
             if token_resp.status_code != 200:
                 return RedirectResponse(url="/connect?error=token_exchange_failed")
 
@@ -292,10 +344,16 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
 
 @router.delete("/data", response_model=DeleteDataResponse)
 @limiter.limit("5/hour")
-async def delete_health_data(request: Request, user: dict = Depends(get_current_user)):
+async def delete_health_data(
+    request: Request,
+    body: DeleteConfirmation,
+    user: dict = Depends(get_current_user),
+):
     """Delete all health data for the current user, preserving account and OAuth connection."""
+    _require_delete_confirmation(body)
     db = get_db()
     user_id = user["id"]
+    _write_deletion_audit(db, user_id, "delete_health_data", request)
     deleted = {}
 
     # Order respects FK: samples → sessions, then independent tables
@@ -319,10 +377,16 @@ async def delete_health_data(request: Request, user: dict = Depends(get_current_
 
 @router.delete("/account", response_model=DeleteAccountResponse)
 @limiter.limit("5/hour")
-async def delete_account(request: Request, user: dict = Depends(get_current_user)):
+async def delete_account(
+    request: Request,
+    body: DeleteConfirmation,
+    user: dict = Depends(get_current_user),
+):
     """Delete the user account and all associated data, then clear session."""
+    _require_delete_confirmation(body)
     db = get_db()
     user_id = user["id"]
+    _write_deletion_audit(db, user_id, "delete_account", request)
 
     try:
         db.table("users").delete().eq("id", user_id).execute()
