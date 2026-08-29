@@ -8,6 +8,21 @@ client = TestClient(app, raise_server_exceptions=False)
 
 _CONFIRM = {"confirm": "DELETE"}
 
+
+def test_get_db_reuses_one_client():
+    """The FastAPI database dependency must retain its process-wide client cache."""
+    from app.api import deps
+
+    db = MagicMock()
+    deps.get_db.cache_clear()
+    try:
+        with patch("app.api.deps.create_client", return_value=db) as create_client:
+            assert deps.get_db() is db
+            assert deps.get_db() is db
+        create_client.assert_called_once()
+    finally:
+        deps.get_db.cache_clear()
+
 def test_auth_start_redirects():
     resp = client.get("/api/auth/google/start", allow_redirects=False)
     assert resp.status_code == 307

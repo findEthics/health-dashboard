@@ -8,7 +8,7 @@ from app.config import get_settings
 
 
 @lru_cache(maxsize=1)
-def _cached_db_client() -> Client:
+def get_db() -> Client:
     """Build the Supabase client once and reuse it across requests.
 
     supabase-py's client is safe to share across requests (it wraps stateless
@@ -17,11 +17,6 @@ def _cached_db_client() -> Client:
     """
     settings = get_settings()
     return create_client(settings.supabase_url, settings.supabase_service_role_key)
-
-
-def get_db() -> Client:
-    """FastAPI dependency: returns the cached Supabase client."""
-    return _cached_db_client()
 
 
 def hash_session_token(token: str) -> str:

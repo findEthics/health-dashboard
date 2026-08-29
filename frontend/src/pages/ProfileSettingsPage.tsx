@@ -59,7 +59,7 @@ function MemoriesTab() {
   })
 
   const grouped = (Array.isArray(memories) ? memories : []).reduce<Record<string, Memory[]>>((acc, m) => {
-    ;(acc[m.category] ??= []).push(m)
+    (acc[m.category] ??= []).push(m)
     return acc
   }, {})
 
@@ -156,14 +156,6 @@ interface Goal {
   target_date: string
 }
 
-interface ProfileData {
-  weekly_schedule: Record<string, WeeklyScheduleDay>
-  short_term_goals: Goal[]
-  long_term_goals: Goal[]
-  sleep_goal_hours: number
-  wake_time: string
-  bedtime: string
-}
 
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const workoutTypes: Array<'Rest' | 'Run' | 'Strength' | 'Cycling' | 'Yoga' | 'Other'> = [
