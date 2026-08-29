@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.api.deps import get_current_user, get_db
 from app.rate_limit import limiter
@@ -199,7 +199,7 @@ async def _extract_and_save_memories(user_id: str, user_message: str, assistant_
 
 @router.post("/chat", response_model=AssistantResponse)
 @limiter.limit("20/minute")
-async def chat(request: Request, body: AssistantChatRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
+async def chat(request: Request, response: Response, body: AssistantChatRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Chat with health insights assistant about recent data."""
     input_check = check_input(body.message)
     if not input_check.allowed:
@@ -231,7 +231,7 @@ async def chat(request: Request, body: AssistantChatRequest, user: dict = Depend
         "Weave relevant memories naturally into your answer without listing them verbatim."
     )
 
-    response = await _run_assistant(
+    assistant_response = await _run_assistant(
         user_id=user["id"],
         run_type="chat_reply",
         mode="chat_reply",
@@ -241,14 +241,14 @@ async def chat(request: Request, body: AssistantChatRequest, user: dict = Depend
         db=db,
     )
 
-    asyncio.create_task(_extract_and_save_memories(user["id"], body.message, response.output, db))
+    asyncio.create_task(_extract_and_save_memories(user["id"], body.message, assistant_response.output, db))
 
-    return response
+    return assistant_response
 
 
 @router.post("/morning-brief", response_model=AssistantResponse)
 @limiter.limit("10/minute")
-async def morning_brief(request: Request, user: dict = Depends(get_current_user), db=Depends(get_db)):
+async def morning_brief(request: Request, response: Response, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get morning health brief for today."""
     import calendar
 
@@ -273,7 +273,7 @@ async def morning_brief(request: Request, user: dict = Depends(get_current_user)
 
 @router.post("/nightly-brief", response_model=AssistantResponse)
 @limiter.limit("10/minute")
-async def nightly_brief(request: Request, user: dict = Depends(get_current_user), db=Depends(get_db)):
+async def nightly_brief(request: Request, response: Response, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get nightly health brief for today."""
     import calendar
 
@@ -298,7 +298,7 @@ async def nightly_brief(request: Request, user: dict = Depends(get_current_user)
 
 @router.post("/weekly-plan", response_model=AssistantResponse)
 @limiter.limit("10/minute")
-async def weekly_plan(request: Request, user: dict = Depends(get_current_user), db=Depends(get_db)):
+async def weekly_plan(request: Request, response: Response, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get weekly health plan and coaching insights."""
     today = date.today()
     system_base = _load_prompt("system_base.txt")
@@ -318,7 +318,7 @@ async def weekly_plan(request: Request, user: dict = Depends(get_current_user), 
 
 @router.post("/explain-chart", response_model=AssistantResponse)
 @limiter.limit("20/minute")
-async def explain_chart(request: Request, body: AssistantChartRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
+async def explain_chart(request: Request, response: Response, body: AssistantChartRequest, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Get AI explanation for a specific chart."""
     input_check = check_input(f"{body.chart_type}")
     if not input_check.allowed:
