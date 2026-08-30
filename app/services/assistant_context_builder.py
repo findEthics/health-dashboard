@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from supabase import Client
 
@@ -13,31 +14,47 @@ from app.services.embedding_service import generate_embedding
 from app.services.guardrails import sanitize_untrusted_text
 
 
-async def build_context(user_id: str, mode: str, params: dict, db: Client) -> dict:
-    now = datetime.now(timezone.utc)
+def _local_today(tz: str | None):
+    """Return the caller's current local date.
+    Date windows in this module are compared against `daily_metrics.metric_date`,
+    which is a calendar date. Deriving those bounds from UTC shifts the window by
+    the caller's UTC offset, so a brief requested early in the local morning can
+    read the wrong row. When the caller supplies an IANA zone we use it; otherwise
+    we preserve the historical UTC behaviour.
+    """
+    if tz:
+        return datetime.now(ZoneInfo(tz)).date()
+    return datetime.now(timezone.utc).date()
+
+
+async def build_context(
+    user_id: str, mode: str, params: dict, db: Client, tz: str | None = None
+) -> dict:
+    now = datetime.now(ZoneInfo(tz)) if tz else datetime.now(timezone.utc)
     context: dict[str, Any] = {
         "generated_at": now.isoformat(),
         "mode": mode,
+        "timezone": tz or "UTC",
         "windows": {},
     }
 
     if mode in ("morning_brief", "chat_reply", "nightly_brief"):
-        summary_7d = _get_summary(db, user_id, 7)
-        summary_30d = _get_summary(db, user_id, 30)
+        summary_7d = _get_summary(db, user_id, 7, tz)
+        summary_30d = _get_summary(db, user_id, 30, tz)
         context["windows"]["7d"] = summary_7d
         context["windows"]["30d"] = summary_30d
         context["windows"]["last_night"] = _get_last_sleep(db, user_id)
-        context["windows"]["today"] = _get_today(db, user_id)
+        context["windows"]["today"] = _get_today(db, user_id, tz)
         context["data_completeness"] = {
             "days_with_data": summary_7d.get("days_with_data"),
             "days_requested": 7,
         }
 
     elif mode == "weekly_coach":
-        summary_14d = _get_summary(db, user_id, 14)
+        summary_14d = _get_summary(db, user_id, 14, tz)
         context["windows"]["14d"] = summary_14d
-        context["windows"]["streaks"] = _get_streaks(db, user_id)
-        context["windows"]["anomalies"] = _get_anomalies(db, user_id)
+        context["windows"]["streaks"] = _get_streaks(db, user_id, tz)
+        context["windows"]["anomalies"] = _get_anomalies(db, user_id, tz)
         context["data_completeness"] = {
             "days_with_data": summary_14d.get("days_with_data"),
             "days_requested": 14,
@@ -66,8 +83,8 @@ async def build_context(user_id: str, mode: str, params: dict, db: Client) -> di
     return context
 
 
-def _get_summary(db: Client, user_id: str, days: int) -> dict:
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+def _get_summary(db: Client, user_id: str, days: int, tz: str | None = None) -> dict:
+    since = (_local_today(tz) - timedelta(days=days)).isoformat()
     result = db.table("daily_metrics").select(
         "metric_date,steps_total,sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
     ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
@@ -107,16 +124,16 @@ def _get_last_sleep(db: Client, user_id: str) -> dict | None:
     return shared_get_last_sleep(db, user_id)
 
 
-def _get_today(db: Client, user_id: str) -> dict:
-    today = datetime.now(timezone.utc).date().isoformat()
+def _get_today(db: Client, user_id: str, tz: str | None = None) -> dict:
+    today = _local_today(tz).isoformat()
     result = db.table("daily_metrics").select(
         "steps_total,resting_heart_rate_avg,weight_latest"
     ).eq("user_id", user_id).eq("metric_date", today).maybe_single().execute()
     return (result.data if result is not None else None) or {}
 
 
-def _get_streaks(db: Client, user_id: str) -> dict:
-    since = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
+def _get_streaks(db: Client, user_id: str, tz: str | None = None) -> dict:
+    since = (_local_today(tz) - timedelta(days=14)).isoformat()
     result = db.table("daily_metrics").select(
         "metric_date,steps_total"
     ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
@@ -131,8 +148,8 @@ def _get_streaks(db: Client, user_id: str) -> dict:
     return {"steps_goal_streak_days": streak, "goal": step_goal}
 
 
-def _get_anomalies(db: Client, user_id: str) -> list:
-    since = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
+def _get_anomalies(db: Client, user_id: str, tz: str | None = None) -> list:
+    since = (_local_today(tz) - timedelta(days=14)).isoformat()
     result = db.table("daily_metrics").select(
         "metric_date,steps_total,resting_heart_rate_avg,sleep_minutes_total"
     ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()

@@ -12,7 +12,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from app.api.routers import assistant, auth, data, export, memories, profile, sync
+from app.api.routers import assistant, auth, data, export, mcp_coach, memories, profile, sync
 from app.config import get_settings
 from app.middleware import install_hardening
 from app.rate_limit import limiter
@@ -40,7 +40,11 @@ async def lifespan(app: FastAPI):
     )
 
     try:
-        yield
+        # The MCP Streamable-HTTP transport owns a session manager that must be
+        # running for the duration of the app; mounting the sub-app alone does
+        # not start it.
+        async with mcp_coach.mcp_server.session_manager.run():
+            yield
     finally:
         stop_event.set()
         try:
@@ -104,6 +108,11 @@ def create_app() -> FastAPI:
     app.include_router(export.router)
     app.include_router(profile.router)
     app.include_router(memories.router)
+
+    # Health-coach MCP server (Streamable HTTP). Mounted before the SPA
+    # catch-all so /api/mcp is not swallowed by it. Auth is bearer-token
+    # based and handled inside the mounted ASGI app.
+    app.mount("/api/mcp", mcp_coach.build_mcp_asgi_app())
 
     # Health check — useful for the Space's health probe and for smoke tests.
     @app.get("/api/health", include_in_schema=False)
