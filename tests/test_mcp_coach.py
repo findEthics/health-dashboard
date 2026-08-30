@@ -134,3 +134,26 @@ async def test_get_coach_context_strips_disallowed_top_level_keys():
     assert out["timezone"] == "Europe/Berlin"
     assert out["timezone_source"] == "user_profile"
     assert out["windows"]["7d"]["steps"] == 8000
+
+
+# ── transport host allow-list ─────────────────────────────────────────────────
+
+
+def test_build_app_allows_deployed_host():
+    """The MCP transport's DNS-rebinding guard defaults to localhost only, which
+    421s every request in production. Regression test for that outage."""
+    with patch.dict("os.environ", {"ALLOWED_HOSTS": "example.hf.space,localhost"}):
+        mcp_coach.build_mcp_asgi_app()
+    sec = mcp_coach.mcp_server.settings.transport_security
+    assert "example.hf.space" in sec.allowed_hosts
+    assert "https://example.hf.space" in sec.allowed_origins
+
+
+def test_build_app_defaults_to_space_host_without_env():
+    with patch.dict("os.environ", {}, clear=False):
+        import os as _os
+
+        _os.environ.pop("ALLOWED_HOSTS", None)
+        mcp_coach.build_mcp_asgi_app()
+    sec = mcp_coach.mcp_server.settings.transport_security
+    assert "findethics-health-dashboard.hf.space" in sec.allowed_hosts

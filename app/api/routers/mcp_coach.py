@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
@@ -250,6 +251,26 @@ def build_mcp_asgi_app():
     The transport defaults to serving at ``/mcp`` inside its own app; since we
     mount it at ``/api/mcp`` we move it to the mount root so the endpoint is
     ``/api/mcp`` rather than ``/api/mcp/mcp``.
+
+    The transport also runs its own DNS-rebinding guard whose default allow-list
+    is localhost-only, which 421s every request once deployed. We widen it from
+    the same ``ALLOWED_HOSTS`` env var the app's TrustedHostMiddleware uses, so
+    there is one host allow-list to maintain rather than two.
     """
     mcp_server.settings.streamable_http_path = "/"
+
+    hosts_env = os.getenv("ALLOWED_HOSTS", "").strip()
+    extra = [h.strip() for h in hosts_env.split(",") if h.strip()] or [
+        "findethics-health-dashboard.hf.space",
+    ]
+    sec = mcp_server.settings.transport_security
+    if sec is None:
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        sec = TransportSecuritySettings()
+        mcp_server.settings.transport_security = sec
+    for host in extra:
+        sec.allowed_hosts.extend([host, f"{host}:*"])
+        sec.allowed_origins.extend([f"https://{host}", f"https://{host}:*"])
+
     return TokenAuthASGI(mcp_server.streamable_http_app())
