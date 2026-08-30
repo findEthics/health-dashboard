@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import contextvars
 import hashlib
-import hmac
 import logging
 from datetime import datetime, timezone
 from typing import Any
@@ -228,8 +227,7 @@ class TokenAuthASGI:
             return
 
         token = header[7:].strip()
-        # Constant-time guard against trivially empty/short tokens before hashing.
-        if not token or hmac.compare_digest(token, ""):
+        if not token:
             await _unauthorized()(scope, receive, send)
             return
 
