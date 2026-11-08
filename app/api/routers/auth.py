@@ -176,6 +176,10 @@ async def google_oauth_callback(
     db = get_db()
     google_subject_id = userinfo["id"]
 
+    from app.services.ownership import admits_google_identity
+    if not admits_google_identity(db, userinfo):
+        return RedirectResponse(url="/connect?error=owner_access_required")
+
     # Upsert user
     user_data = {
         "google_subject_id": google_subject_id,
@@ -185,9 +189,8 @@ async def google_oauth_callback(
     }
 
     try:
-        user_result = db.table("users").upsert(
-            user_data,
-            on_conflict="google_subject_id"
+        user_result = db.table("users").update(user_data).eq(
+            "google_subject_id", google_subject_id
         ).execute()
         user = user_result.data[0]
         user_id = user["id"]
@@ -197,7 +200,7 @@ async def google_oauth_callback(
     # Check if this is a first connection
     try:
         existing_conn = db.table("oauth_connections").select(
-            "id"
+            "id,refresh_token_encrypted"
         ).eq(
             "user_id", user_id
         ).eq(
@@ -205,7 +208,15 @@ async def google_oauth_callback(
         ).maybe_single().execute()
         is_first_connection = not existing_conn or existing_conn.data is None
     except Exception:
-        is_first_connection = False
+        return RedirectResponse(url="/connect?error=connection_lookup_failed")
+
+    # Google can omit a refresh token on a subsequent authorization. Preserve
+    # the existing encrypted token rather than replacing it with an empty one.
+    stored_refresh = encrypt(tokens["refresh_token"]) if tokens.get("refresh_token") else (
+        existing_conn.data.get("refresh_token_encrypted") if existing_conn and existing_conn.data else None
+    )
+    if not stored_refresh:
+        return RedirectResponse(url="/connect?error=refresh_token_required")
 
     # Encrypt and store tokens
     expires_at = None
@@ -219,7 +230,7 @@ async def google_oauth_callback(
         "provider": "google_health",
         "scopes_granted": GOOGLE_SCOPES,
         "access_token_encrypted": encrypt(tokens["access_token"]),
-        "refresh_token_encrypted": encrypt(tokens.get("refresh_token", "")),
+        "refresh_token_encrypted": stored_refresh,
         "access_token_expires_at": expires_at,
         "status": "active",
         "last_refresh_at": datetime.now(timezone.utc).isoformat(),
@@ -267,10 +278,19 @@ async def google_oauth_callback(
         except Exception:
             pass  # Sync will be retried later
 
+    if not is_first_connection:
+        try:
+            from app.services import job_queue
+            job_queue.enqueue(queue="default", job_type="incremental_sync",
+                              payload={"user_id": user_id}, dedupe_key=f"incremental:{user_id}")
+        except Exception:
+            logger.exception("Reconnect sync enqueue failed; scheduled sync will retry")
+
     base = settings.frontend_url or ""
     redirect_url = f"{base}/dashboard?sync=pending" if is_first_connection else f"{base}/dashboard"
     response = RedirectResponse(url=redirect_url)
     response.delete_cookie("oauth_state")
+    response.delete_cookie("oauth_code_verifier")
     response.set_cookie(
         "health_session",
         session_token,

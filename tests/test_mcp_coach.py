@@ -44,7 +44,8 @@ def test_resolve_token_accepts_live_token():
     db.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = MagicMock(
         data={"id": "t1", "user_id": "u1", "revoked_at": None}
     )
-    with patch.object(mcp_coach, "get_db", return_value=db):
+    with patch.object(mcp_coach, "get_db", return_value=db), patch(
+        "app.services.ownership.is_owner", return_value=True):
         assert mcp_coach.resolve_token("hc_ok") == {"user_id": "u1", "token_id": "t1"}
 
 

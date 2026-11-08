@@ -34,6 +34,10 @@ def issue(email: str, label: str) -> int:
         print(f"No user with email {email!r}", file=sys.stderr)
         return 1
 
+    from app.services.ownership import is_owner
+    if not is_owner(db, user["id"]):
+        print("Token issuance denied: designated active owner required", file=sys.stderr)
+        return 1
     token = "hc_" + secrets.token_urlsafe(32)
     db.table("mcp_tokens").insert(
         {"user_id": user["id"], "token_hash": _hash(token), "label": label}

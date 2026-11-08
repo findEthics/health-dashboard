@@ -703,8 +703,10 @@ class SyncService:
 
             try:
                 run_info = await SyncService.run_incremental(user_id)
-                results["completed"] += 1
-                results["details"].append({"user_id": user_id, "status": "completed", "records_processed": run_info.get("records_processed", 0)})
+                result_status = run_info["status"]
+                bucket = "completed" if result_status == "completed" else "failed"
+                results[bucket] += 1
+                results["details"].append({"user_id": user_id, "status": result_status, "records_processed": run_info.get("records_processed", 0)})
             except Exception as exc:
                 results["failed"] += 1
                 results["details"].append({"user_id": user_id, "status": "failed", "error": str(exc)[:200]})

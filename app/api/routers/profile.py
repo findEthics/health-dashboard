@@ -20,6 +20,7 @@ async def get_profile(user: dict = Depends(get_current_user), db=Depends(get_db)
         weekly_schedule=data.get("weekly_schedule") or {},
         short_term_goals=data.get("short_term_goals") or [],
         long_term_goals=data.get("long_term_goals") or [],
+        step_goal=data.get("step_goal"),
         sleep_goal_hours=data.get("sleep_goal_hours"),
         wake_time=data.get("wake_time"),
         bedtime=data.get("bedtime"),

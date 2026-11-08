@@ -4,12 +4,6 @@ from zoneinfo import ZoneInfo
 
 from supabase import Client
 
-from app.services.data_queries import (
-    get_last_sleep as shared_get_last_sleep,
-)
-from app.services.data_queries import (
-    get_sleep_summary,
-)
 from app.services.embedding_service import generate_embedding
 from app.services.guardrails import sanitize_untrusted_text
 
@@ -31,6 +25,7 @@ async def build_context(
     user_id: str, mode: str, params: dict, db: Client, tz: str | None = None
 ) -> dict:
     now = datetime.now(ZoneInfo(tz)) if tz else datetime.now(timezone.utc)
+    profile = _get_user_profile(db, user_id)
     context: dict[str, Any] = {
         "generated_at": now.isoformat(),
         "mode": mode,
@@ -43,7 +38,7 @@ async def build_context(
         summary_30d = _get_summary(db, user_id, 30, tz)
         context["windows"]["7d"] = summary_7d
         context["windows"]["30d"] = summary_30d
-        context["windows"]["last_night"] = _get_last_sleep(db, user_id)
+        context["windows"]["last_night"] = _get_last_sleep(db, user_id, tz)
         context["windows"]["today"] = _get_today(db, user_id, tz)
         context["data_completeness"] = {
             "days_with_data": summary_7d.get("days_with_data"),
@@ -53,7 +48,7 @@ async def build_context(
     elif mode == "weekly_coach":
         summary_14d = _get_summary(db, user_id, 14, tz)
         context["windows"]["14d"] = summary_14d
-        context["windows"]["streaks"] = _get_streaks(db, user_id, tz)
+        context["windows"]["streaks"] = _get_streaks(db, user_id, tz, profile.get("step_goal"))
         context["windows"]["anomalies"] = _get_anomalies(db, user_id, tz)
         context["data_completeness"] = {
             "days_with_data": summary_14d.get("days_with_data"),
@@ -67,10 +62,10 @@ async def build_context(
         context["windows"]["context_range"] = _get_range_summary(db, user_id, start, end)
 
     # Inject user profile (schedule + goals) if present
-    context["user_profile"] = _get_user_profile(db, user_id)
+    context["user_profile"] = profile
 
     # Inject remembered facts from past chat sessions (semantic search when query available)
-    if mode in ("morning_brief", "chat_reply", "nightly_brief"):
+    if mode in ("morning_brief", "chat_reply", "nightly_brief") and params.get("include_memories", True):
         _semantic_queries = {
             "morning_brief": "morning energy goals health habits",
             "nightly_brief": "sleep workout recovery daily summary",
@@ -83,87 +78,101 @@ async def build_context(
     return context
 
 
-def _get_summary(db: Client, user_id: str, days: int, tz: str | None = None) -> dict:
-    since = (_local_today(tz) - timedelta(days=days)).isoformat()
-    result = db.table("daily_metrics").select(
-        "metric_date,steps_total,sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
-    ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
-    rows = result.data or []
-
-    def _stats(vals):
-        vals = [v for v in vals if v is not None]
-        if not vals:
-            return None
-        avg = sum(vals) / len(vals)
-        return {"avg": round(avg, 1), "min": min(vals), "max": max(vals), "count": len(vals)}
-
-    steps = _stats([r.get("steps_total") for r in rows])
-    hr = _stats([r.get("resting_heart_rate_avg") for r in rows])
-    weights = [r.get("weight_latest") for r in rows if r.get("weight_latest")]
-
-    days_with_data = len([r for r in rows if r.get("steps_total")])
-
-    sleep_summary = get_sleep_summary(db, user_id, days)
-    sleep_7d_avg_hours = round(sleep_summary["sleep_7d_avg_minutes"] / 60, 2) if sleep_summary["sleep_7d_avg_minutes"] else None
-    sleep_nightly = _stats([float(r["sleep_minutes_total"]) / 60 for r in rows if r.get("sleep_minutes_total")])
-
+def _summarize_rows(rows: list[dict], start: str, end: str) -> dict:
+    rows = [r for r in rows if start <= r.get("metric_date", "") <= end]
+    def stats(field, scale=1):
+        vals = [float(r[field])/scale for r in rows if r.get(field) is not None]
+        return {"avg": round(sum(vals)/len(vals), 1), "min": min(vals),
+                "max": max(vals), "count": len(vals)} if vals else None
+    fields = {"steps": "steps_total", "sleep": "sleep_minutes_total",
+              "resting_hr": "resting_heart_rate_avg", "weight": "weight_latest"}
+    coverage = {k: len({r["metric_date"] for r in rows if r.get(v) is not None}) for k,v in fields.items()}
+    weights = [float(r["weight_latest"]) for r in rows if r.get("weight_latest") is not None]
+    rolling = next((float(r["sleep_7d_avg"])/60 for r in reversed(rows)
+                    if r.get("sleep_7d_avg") is not None), None)
     return {
-        "days": days,
-        "days_with_data": days_with_data,
-        "steps": steps,
-        "sleep_hours": {
-            "rolling_avg": sleep_7d_avg_hours,
-            "nightly_stats": sleep_nightly,
-        },
-        "resting_hr": hr,
-        "weight": {"latest": weights[-1], "change": round(weights[-1] - weights[0], 2)} if len(weights) >= 2 else None,
+        "range": {"start": start, "end": end},
+        "days_with_data": len({r["metric_date"] for r in rows if any(r.get(v) is not None for v in fields.values())}),
+        "coverage_by_metric": coverage,
+        "latest_date_by_metric": {k: max((r["metric_date"] for r in rows if r.get(v) is not None), default=None) for k,v in fields.items()},
+        "steps": stats("steps_total"),
+        "sleep_hours": {"rolling_avg": round(rolling,2) if rolling is not None else None,
+                        "nightly_stats": stats("sleep_minutes_total",60)},
+        "resting_hr": stats("resting_heart_rate_avg"),
+        "weight": {"latest": weights[-1], "change": round(weights[-1]-weights[0],2) if len(weights)>1 else None} if weights else None,
     }
 
 
-def _get_last_sleep(db: Client, user_id: str) -> dict | None:
-    return shared_get_last_sleep(db, user_id)
+def _get_summary(db: Client, user_id: str, days: int, tz: str | None = None) -> dict:
+    today = _local_today(tz)
+    start = (today-timedelta(days=days-1)).isoformat()
+    end = today.isoformat()
+    result = db.table("daily_metrics").select(
+        "metric_date,steps_total,sleep_minutes_total,sleep_7d_avg,resting_heart_rate_avg,weight_latest"
+    ).eq("user_id",user_id).gte("metric_date",start).lte("metric_date",end).order("metric_date").execute()
+    return {"days": days, "today_is_partial": True, **_summarize_rows(result.data or [],start,end)}
+
+
+def _get_last_sleep(db: Client, user_id: str, tz: str | None = None) -> dict | None:
+    # Sleep aggregates are attributed to the local wake date; last night's
+    # session must therefore end today, not merely be the latest stored row.
+    today = _local_today(tz).isoformat()
+    result = db.table("daily_metrics").select("metric_date,sleep_minutes_total,sleep_7d_avg").eq(
+        "user_id",user_id).eq("metric_date",today).maybe_single().execute()
+    row = result.data if result else None
+    if not isinstance(row,dict) or row.get("sleep_minutes_total") is None:
+        return None
+    return {"date": today,"duration_hours": round(float(row["sleep_minutes_total"])/60,2),
+            "rolling_7d_avg_hours": round(float(row["sleep_7d_avg"])/60,2) if row.get("sleep_7d_avg") is not None else None}
 
 
 def _get_today(db: Client, user_id: str, tz: str | None = None) -> dict:
     today = _local_today(tz).isoformat()
     result = db.table("daily_metrics").select(
-        "steps_total,resting_heart_rate_avg,weight_latest"
+        "metric_date,steps_total,resting_heart_rate_avg,weight_latest"
     ).eq("user_id", user_id).eq("metric_date", today).maybe_single().execute()
     return (result.data if result is not None else None) or {}
 
 
-def _get_streaks(db: Client, user_id: str, tz: str | None = None) -> dict:
-    since = (_local_today(tz) - timedelta(days=14)).isoformat()
-    result = db.table("daily_metrics").select(
-        "metric_date,steps_total"
-    ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
-    rows = result.data or []
-    step_goal = 8000
+def _calendar_streak(rows, today, goal):
+    if goal is None:
+        return {"steps_goal_streak_days": None, "goal": None, "reason": "No confirmed step goal"}
+    by_date = {r["metric_date"]: r.get("steps_total") for r in rows}
+    cursor = today
+    # Today-to-date need not break an otherwise ongoing streak.
+    if (by_date.get(cursor.isoformat()) or 0) < goal:
+        cursor -= timedelta(days=1)
     streak = 0
-    for r in reversed(rows):
-        if (r.get("steps_total") or 0) >= step_goal:
-            streak += 1
-        else:
-            break
-    return {"steps_goal_streak_days": streak, "goal": step_goal}
+    while by_date.get(cursor.isoformat()) is not None and by_date[cursor.isoformat()] >= goal:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return {"steps_goal_streak_days": streak, "goal": goal, "window_days": 30}
+
+
+def _get_streaks(db: Client, user_id: str, tz: str | None = None, goal=None) -> dict:
+    today = _local_today(tz)
+    start = (today-timedelta(days=29)).isoformat()
+    result = db.table("daily_metrics").select("metric_date,steps_total").eq(
+        "user_id",user_id).gte("metric_date",start).lte("metric_date",today.isoformat()).order("metric_date").execute()
+    return _calendar_streak(result.data or [],today,goal)
 
 
 def _get_anomalies(db: Client, user_id: str, tz: str | None = None) -> list:
-    since = (_local_today(tz) - timedelta(days=14)).isoformat()
+    since = (_local_today(tz) - timedelta(days=13)).isoformat()
     result = db.table("daily_metrics").select(
         "metric_date,steps_total,resting_heart_rate_avg,sleep_minutes_total"
-    ).eq("user_id", user_id).gte("metric_date", since).order("metric_date").execute()
+    ).eq("user_id", user_id).gte("metric_date", since).lte("metric_date", _local_today(tz).isoformat()).order("metric_date").execute()
     rows = result.data or []
 
     anomalies = []
-    steps_vals = [r["steps_total"] for r in rows if r.get("steps_total")]
+    steps_vals = [r["steps_total"] for r in rows if r.get("steps_total") is not None]
     hr_vals = [r["resting_heart_rate_avg"] for r in rows if r.get("resting_heart_rate_avg")]
 
     if steps_vals:
         avg_steps = sum(steps_vals) / len(steps_vals)
         for r in rows:
             s = r.get("steps_total")
-            if s and s < avg_steps * 0.5:
+            if s is not None and s < avg_steps * 0.5:
                 anomalies.append({"date": r["metric_date"], "type": "low_steps", "value": s, "avg": round(avg_steps)})
 
     if hr_vals:
@@ -239,7 +248,7 @@ _UNTRUSTED_PROFILE_FIELDS = (
 def _get_user_profile(db: Client, user_id: str) -> dict:
     try:
         result = db.table("user_profiles").select(
-            "weekly_schedule,short_term_goals,long_term_goals,sleep_goal_hours,wake_time,bedtime"
+            "weekly_schedule,short_term_goals,long_term_goals,sleep_goal_hours,wake_time,bedtime,step_goal"
         ).eq("user_id", user_id).maybe_single().execute()
         if result is None or result.data is None:
             return {}

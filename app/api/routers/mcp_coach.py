@@ -17,7 +17,7 @@ import contextvars
 import hashlib
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -68,6 +68,9 @@ def resolve_token(token: str) -> dict | None:
         return None
     row = (res.data if res is not None else None) or None
     if not row or row.get("revoked_at"):
+        return None
+    from app.services.ownership import is_owner
+    if not is_owner(db, row["user_id"]):
         return None
     return {"user_id": row["user_id"], "token_id": row["id"]}
 
@@ -152,12 +155,41 @@ async def get_coach_context(mode: str, timezone: str | None = None) -> dict:
     tz, tz_source = _resolve_timezone(user["user_id"], timezone)
 
     ctx = await build_context(
-        user_id=user["user_id"], mode=mode, params={}, db=get_db(), tz=tz
+        user_id=user["user_id"], mode=mode, params={"include_memories": False}, db=get_db(), tz=tz
     )
     ctx = {k: v for k, v in ctx.items() if k in _ALLOWED_TOP_LEVEL}
     ctx["timezone"] = tz
     ctx["timezone_source"] = tz_source
     return _scrub(ctx)
+
+
+def _coverage_status(rows: list[dict], today: date) -> dict:
+    """Seven calendar days ending today. Zero is present; null is missing."""
+    start = today - timedelta(days=6)
+    valid = []
+    for row in rows:
+        try:
+            day = date.fromisoformat(row["metric_date"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if day <= today:
+            valid.append((day, row))
+    latest = max((day for day, _ in valid), default=None)
+    recent = [(day, row) for day, row in valid if day >= start]
+    fields = {"steps": "steps_total", "sleep": "sleep_minutes_total",
+              "resting_heart_rate": "resting_heart_rate_avg", "weight": "weight_latest"}
+    coverage = {name: len({day for day, row in recent if row.get(field) is not None})
+                for name, field in fields.items()}
+    return {
+        "latest_metric_date": latest.isoformat() if latest else None,
+        "days_behind": (today - latest).days if latest else None,
+        "days_with_data_last_7": len({day for day, row in recent
+                                     if any(row.get(field) is not None for field in fields.values())}),
+        "coverage_by_metric_last_7": coverage,
+        "coverage_start": start.isoformat(), "coverage_end": today.isoformat(),
+        "today_is_partial": True,
+        "fresh_enough_for_current_coaching": latest is not None and (today-latest).days <= 1,
+    }
 
 
 @mcp_server.tool()
@@ -178,20 +210,24 @@ async def get_connection_status() -> dict:
     db = get_db()
     res = (
         db.table("daily_metrics")
-        .select("metric_date,steps_total")
+        .select("metric_date,steps_total,sleep_minutes_total,resting_heart_rate_avg,weight_latest")
         .eq("user_id", user["user_id"])
+        .lte("metric_date", today.isoformat())
         .order("metric_date", desc=True)
         .limit(7)
         .execute()
     )
-    rows = res.data or []
-    latest = rows[0]["metric_date"] if rows else None
-    days_behind = (today - datetime.fromisoformat(latest).date()).days if latest else None
-
+    status = _coverage_status(res.data or [], today)
+    connections = db.table("oauth_connections").select("provider,status").eq(
+        "user_id", user["user_id"]
+    ).execute().data or []
+    needs_reauth = any(c.get("status") == "error" for c in connections)
+    status["fresh_enough_for_current_coaching"] &= bool(connections) and all(
+        c.get("status") == "active" for c in connections)
     return {
-        "latest_metric_date": latest,
-        "days_behind": days_behind,
-        "days_with_data_last_7": len([r for r in rows if r.get("steps_total")]),
+        **status,
+        "connections": connections,
+        "reauthorization_may_be_required": needs_reauth,
         "timezone": tz,
         "timezone_source": tz_source,
         "checked_at": datetime.now(ZoneInfo(tz)).isoformat(),

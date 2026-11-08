@@ -72,6 +72,9 @@ async def get_current_user(request: Request) -> dict:
             detail="User not found"
         )
 
+    from app.services.ownership import is_owner
+    if not is_owner(db, user["id"]):
+        raise HTTPException(status_code=401, detail="Owner access required")
     return user
 
 
