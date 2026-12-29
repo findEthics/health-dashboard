@@ -29,10 +29,35 @@ export function TopBar() {
     window.location.href = '/connect'
   }
 
+  const needsReconnect =
+    sync?.connection_status === 'error' ||
+    sync?.connection_status === 'revoked' ||
+    sync?.connection_status === 'expired' ||
+    sync?.connection_status === 'missing'
+
+  const isSyncing = Boolean(sync?.pending_job || sync?.last_run?.status === 'running')
+  const hasSyncWarning =
+    sync?.last_run?.status === 'failed' ||
+    sync?.last_run?.status === 'partial' ||
+    (sync?.token_age_days != null && sync.token_age_days >= 6)
+
+  const syncWarningTitle = (() => {
+    const parts: string[] = []
+    if (sync?.last_run?.status === 'failed') {
+      parts.push(sync.last_run.error_message || 'Latest sync failed')
+    } else if (sync?.last_run?.status === 'partial') {
+      parts.push('Latest sync partially failed')
+    }
+    if (sync?.token_age_days != null && sync.token_age_days >= 6) {
+      parts.push(`Google token age is ${sync.token_age_days}d (reconnect if sync stops)`)
+    }
+    return parts.join(' • ')
+  })()
+
   const syncLabel = (() => {
-    if (sync?.last_run?.status === 'running') return 'Syncing…'
-    if (sync?.last_run?.status === 'completed' && sync.last_run.completed_at) {
-      const d = new Date(sync.last_run.completed_at)
+    if (isSyncing) return 'Syncing…'
+    if (sync?.last_successful_sync_at) {
+      const d = new Date(sync.last_successful_sync_at)
       const now = new Date()
       const isToday = d.toDateString() === now.toDateString()
       if (isToday) {
@@ -66,14 +91,35 @@ export function TopBar() {
         </select>
       </div>
       <div className="flex items-center gap-4 shrink-0">
-        <span className="hidden sm:inline text-xs text-gray-500">{syncLabel}</span>
-        <button
-          onClick={() => syncMutation.mutate()}
-          disabled={syncMutation.isPending}
-          className="text-xs text-brand-500 hover:text-brand-400 disabled:opacity-50 transition-colors"
-        >
-          {syncMutation.isPending ? 'Syncing…' : 'Sync'}
-        </button>
+        {needsReconnect ? (
+          <a
+            href="/api/auth/google/start"
+            className="text-xs font-medium px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 transition-colors"
+          >
+            Reconnect Google
+          </a>
+        ) : (
+          <>
+            <span
+              className="hidden sm:inline-flex items-center gap-1 text-xs text-gray-500"
+              title={syncWarningTitle || undefined}
+            >
+              {hasSyncWarning && (
+                <span className="text-amber-400" aria-label="Sync warning">
+                  ⚠
+                </span>
+              )}
+              <span>{syncLabel}</span>
+            </span>
+            <button
+              onClick={() => syncMutation.mutate()}
+              disabled={syncMutation.isPending || isSyncing}
+              className="text-xs text-brand-500 hover:text-brand-400 disabled:opacity-50 transition-colors"
+            >
+              {syncMutation.isPending || isSyncing ? 'Syncing…' : 'Sync'}
+            </button>
+          </>
+        )}
         <button
           onClick={() => setShowAddWorkout(true)}
           className="bg-brand-500 hover:bg-brand-600 text-white text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"

@@ -9,6 +9,7 @@ Migrating to an out-of-process worker later is a one-line change: this
 same code runs unchanged in a separate container, just without the
 FastAPI mount.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -18,6 +19,7 @@ import socket
 import uuid
 from typing import Awaitable, Callable, Optional
 
+from app.config import get_settings
 from app.services import job_queue
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,8 @@ logger = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = float(os.getenv("JOB_QUEUE_POLL_INTERVAL", "2.0"))
 VISIBILITY_TIMEOUT_SECONDS = int(os.getenv("JOB_QUEUE_VISIBILITY", "600"))  # 10 min
 HEARTBEAT_INTERVAL_SECONDS = int(os.getenv("JOB_QUEUE_HEARTBEAT", "60"))
+DEFAULT_JOB_TIMEOUT_SECONDS = float(os.getenv("JOB_TIMEOUT_DEFAULT", "900"))
+BACKFILL_JOB_TIMEOUT_SECONDS = float(os.getenv("JOB_TIMEOUT_BACKFILL", "3600"))
 DEFAULT_QUEUE = "default"
 
 # Registry of job_type -> async handler. Populated by ``register_handler``.
@@ -79,19 +83,33 @@ async def _run_one_job(job: dict) -> None:
     if handler is None:
         # Unknown job type — mark dead so it doesn't retry forever.
         logger.error("No handler for job_type=%s (id=%s)", job_type, job_id)
-        await asyncio.to_thread(
-            job_queue.fail, job_id, f"No handler registered for {job_type}", 60
-        )
+        await asyncio.to_thread(job_queue.fail, job_id, f"No handler registered for {job_type}", 60)
         return
 
     stop_event = asyncio.Event()
     hb_task = asyncio.create_task(_heartbeat_loop(job_id, worker, stop_event))
+    timeout_seconds = (
+        BACKFILL_JOB_TIMEOUT_SECONDS
+        if job_type == "initial_backfill"
+        else DEFAULT_JOB_TIMEOUT_SECONDS
+    )
 
     try:
         logger.info("Running job %s type=%s attempt=%d", job_id, job_type, attempt)
-        await handler(job.get("payload_json") or {})
+        await asyncio.wait_for(
+            handler(job.get("payload_json") or {}),
+            timeout=timeout_seconds,
+        )
         await asyncio.to_thread(job_queue.complete, job_id)
         logger.info("Job %s completed", job_id)
+    except asyncio.TimeoutError:
+        delay = job_queue.backoff_seconds(attempt)
+        msg = f"Job {job_type} timed out after {timeout_seconds:.0f}s"
+        logger.error("Job %s timed out (attempt %d), retrying in %ds", job_id, attempt, delay)
+        try:
+            await asyncio.to_thread(job_queue.fail, job_id, msg, delay)
+        except Exception:
+            logger.exception("Could not record timeout failure for job %s", job_id)
     except Exception as e:
         delay = job_queue.backoff_seconds(attempt)
         logger.exception("Job %s failed (attempt %d), retrying in %ds", job_id, attempt, delay)
@@ -107,8 +125,11 @@ async def _run_one_job(job: dict) -> None:
             pass
 
 
-async def run_forever(queue: str = DEFAULT_QUEUE, stop_event: Optional[asyncio.Event] = None) -> None:
+async def run_forever(
+    queue: Optional[str] = None, stop_event: Optional[asyncio.Event] = None
+) -> None:
     """The main worker loop. Runs until stop_event fires (or forever)."""
+    queue = queue or get_settings().job_queue_name or DEFAULT_QUEUE
     worker = _worker_id()
     logger.info("Job worker starting: worker_id=%s queue=%s", worker, queue)
     stop_event = stop_event or asyncio.Event()

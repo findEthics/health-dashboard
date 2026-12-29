@@ -4,6 +4,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import api, { deleteHealthData, deleteAccount } from '../lib/api'
 import { keys } from '../lib/queryKeys'
 import { LoadingState } from '../components/shared/LoadingState'
+import { useSyncStatus } from '../hooks/useSyncStatus'
 import { useToast } from '../hooks/useToast'
 import { getErrorMessage } from '../lib/apiError'
 
@@ -53,10 +54,7 @@ export function SettingsPage() {
     setConfirmInput('')
   }
 
-  const { data: status, isLoading: statusLoading } = useQuery({
-    queryKey: keys.syncStatus,
-    queryFn: async () => (await api.get('/sync/status')).data,
-  })
+  const { data: status, isLoading: statusLoading } = useSyncStatus()
 
   const { data: history, isLoading: historyLoading } = useQuery({
     queryKey: keys.syncHistory(5),
@@ -65,9 +63,31 @@ export function SettingsPage() {
 
   const syncMutation = useMutation({
     mutationFn: () => api.post('/sync/run'),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.syncStatus }),
+    onSuccess: () => {
+      showToast('Incremental sync queued')
+      qc.invalidateQueries({ queryKey: keys.syncStatus })
+    },
     onError: (err) => showToast(getErrorMessage(err, 'Sync failed'), true),
   })
+
+  const backfillMutation = useMutation({
+    mutationFn: () => api.post('/sync/run', { lookback_days: 60 }),
+    onSuccess: () => {
+      showToast('60-day backfill sync queued')
+      qc.invalidateQueries({ queryKey: keys.syncStatus })
+    },
+    onError: (err) => showToast(getErrorMessage(err, 'Backfill failed'), true),
+  })
+
+  const needsReconnect =
+    status?.connection_status === 'error' ||
+    status?.connection_status === 'revoked' ||
+    status?.connection_status === 'expired' ||
+    status?.connection_status === 'missing'
+
+  const failedDomainEntries = Object.entries(
+    status?.last_run?.details_json?.domain_results ?? {}
+  ).filter(([, res]) => res.status === 'failed')
 
   const fmt = (dt: string | null) =>
     dt ? new Date(dt).toLocaleString() : '—'
@@ -85,34 +105,99 @@ export function SettingsPage() {
 
       {/* Sync status card */}
       <div className="bg-gray-900 rounded-xl border border-gray-800 p-6">
-        <h2 className="font-semibold text-white mb-4">Sync Status</h2>
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <h2 className="font-semibold text-white">Sync Status</h2>
+          {status?.connection_status && (
+            <span
+              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                status.connection_status === 'active'
+                  ? 'bg-green-900/40 text-green-300 border border-green-700/50'
+                  : 'bg-red-900/40 text-red-300 border border-red-700/50'
+              }`}
+            >
+              Connection: {status.connection_status}
+            </span>
+          )}
+        </div>
+
+        {needsReconnect && (
+          <div className="mb-4 p-4 rounded-lg bg-amber-950/40 border border-amber-700/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-sm text-amber-200">
+              Google Health authorization needs to be reconnected before syncing can resume.
+            </p>
+            <a
+              href="/api/auth/google/start"
+              className="shrink-0 inline-block text-center px-4 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 text-sm font-semibold rounded-lg transition-colors"
+            >
+              Reconnect Google Health
+            </a>
+          </div>
+        )}
+
+        {!needsReconnect && status?.token_age_days != null && status.token_age_days >= 6 && (
+          <div className="mb-4 p-3 rounded-lg bg-amber-950/30 border border-amber-700/40 text-xs text-amber-300">
+            Google OAuth connection is {status.token_age_days} days old. If background syncs stop, reconnect your Google account.
+          </div>
+        )}
+
         {statusLoading ? <LoadingState /> : (
-          <dl className="grid grid-cols-2 gap-4 text-sm">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
             <div>
               <dt className="text-gray-500">Last successful sync</dt>
-              <dd className="text-white">{fmt(status?.last_run?.status === 'completed' ? status.last_run.completed_at : null)}</dd>
+              <dd className="text-white">{fmt(status?.last_successful_sync_at ?? null)}</dd>
             </div>
             <div>
-              <dt className="text-gray-500">Next scheduled sync</dt>
-              <dd className="text-white">{fmt(status?.next_scheduled_sync)}</dd>
+              <dt className="text-gray-500">Latest run</dt>
+              <dd className={status?.last_run ? statusColor(status.last_run.status) : 'text-gray-400'}>
+                {status?.last_run
+                  ? `${status.last_run.sync_type} — ${status.last_run.status}`
+                  : 'never_synced'}
+              </dd>
             </div>
-            {status?.current_run && (
-              <div className="col-span-2">
-                <dt className="text-gray-500">Current run</dt>
-                <dd className={statusColor(status.current_run.status)}>
-                  {status.current_run.sync_type} — {status.current_run.status}
+            {status?.pending_job && (
+              <div className="sm:col-span-2">
+                <dt className="text-gray-500">Queued job</dt>
+                <dd className="text-yellow-400">
+                  {status.pending_job.status} (attempt {status.pending_job.attempts})
+                  {status.pending_job.run_at ? ` • scheduled ${fmt(status.pending_job.run_at)}` : ''}
                 </dd>
+              </div>
+            )}
+            {(status?.last_run?.error_message || failedDomainEntries.length > 0) && (
+              <div className="sm:col-span-2 bg-red-950/30 border border-red-900/40 rounded-lg p-3">
+                <dt className="text-xs font-medium text-red-300 mb-1">Latest run error details</dt>
+                {status?.last_run?.error_message && (
+                  <dd className="text-xs text-red-300 break-words">{status.last_run.error_message}</dd>
+                )}
+                {failedDomainEntries.length > 0 && (
+                  <ul className="mt-1.5 space-y-1 text-xs text-red-400">
+                    {failedDomainEntries.map(([domain, info]) => (
+                      <li key={domain}>
+                        <span className="font-mono">{domain}</span>: {info.error ?? 'failed'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </dl>
         )}
-        <button
-          onClick={() => syncMutation.mutate()}
-          disabled={syncMutation.isPending}
-          className="mt-4 px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors"
-        >
-          {syncMutation.isPending ? 'Starting sync…' : 'Run Manual Sync'}
-        </button>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <button
+            onClick={() => syncMutation.mutate()}
+            disabled={syncMutation.isPending || backfillMutation.isPending || needsReconnect}
+            className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            {syncMutation.isPending ? 'Starting sync…' : 'Run Manual Sync'}
+          </button>
+          <button
+            onClick={() => backfillMutation.mutate()}
+            disabled={backfillMutation.isPending || syncMutation.isPending || needsReconnect}
+            className="px-4 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 disabled:opacity-50 text-gray-200 text-sm font-medium rounded-lg transition-colors"
+          >
+            {backfillMutation.isPending ? 'Queueing backfill…' : 'Backfill 60 days'}
+          </button>
+        </div>
       </div>
 
       {/* Data & account management */}

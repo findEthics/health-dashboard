@@ -7,9 +7,11 @@ same connection pooling and auth as the rest of the app.
 Nothing here executes jobs — see ``worker.py`` for that. This module only
 handles enqueue/claim/complete/fail/heartbeat.
 """
+
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.api.deps import get_db
@@ -25,12 +27,15 @@ def enqueue(
     dedupe_key: Optional[str] = None,
     run_in_seconds: int = 0,
     max_attempts: int = 5,
+    wake_existing: bool = False,
 ) -> Optional[str]:
     """Insert a job. Returns the new job id, or None when dedupe hit an existing job.
 
     ``dedupe_key`` is optional but recommended for cron sweeps: if a sweep job
     is already pending/running, a second enqueue with the same key is a no-op
-    (the unique partial index rejects the insert).
+    (the unique partial index rejects the insert). When ``wake_existing=True``,
+    a dedupe conflict resets any matching ``pending`` job's ``run_at`` to now
+    and ``attempts`` to 0 so user-triggered runs do not wait in backoff.
     """
     db = get_db()
     row: dict[str, Any] = {
@@ -45,10 +50,7 @@ def enqueue(
         # Let Postgres compute the timestamp so worker/app clock drift can't
         # skew scheduling. Passing a client-side timestamp instead would be
         # a subtle bug on a container without accurate NTP.
-        from datetime import datetime, timedelta, timezone
-        row["run_at"] = (
-            datetime.now(timezone.utc) + timedelta(seconds=run_in_seconds)
-        ).isoformat()
+        row["run_at"] = (datetime.now(timezone.utc) + timedelta(seconds=run_in_seconds)).isoformat()
 
     try:
         result = db.table("job_queue").insert(row).execute()
@@ -63,7 +65,55 @@ def enqueue(
         # will run) is already satisfied.
         msg = str(e).lower()
         if dedupe_key and ("duplicate key" in msg or "23505" in msg or "unique" in msg):
-            logger.debug("Dedupe hit on %s/%s key=%s", queue, job_type, dedupe_key)
+            logger.debug(
+                "Dedupe hit on %s/%s key=%s wake=%s", queue, job_type, dedupe_key, wake_existing
+            )
+            if wake_existing:
+                update_data: dict[str, Any] = {
+                    "run_at": datetime.now(timezone.utc).isoformat(),
+                    "attempts": 0,
+                    "last_error": None,
+                }
+                if payload is not None:
+                    existing_res = (
+                        db.table("job_queue")
+                        .select("payload_json")
+                        .eq("queue", queue)
+                        .eq("dedupe_key", dedupe_key)
+                        .eq("status", "pending")
+                        .limit(1)
+                        .execute()
+                    )
+                    data = getattr(existing_res, "data", None)
+                    row_data = (
+                        data[0]
+                        if isinstance(data, list) and data
+                        else (data if isinstance(data, dict) else None)
+                    )
+                    raw_existing = (
+                        row_data.get("payload_json") if isinstance(row_data, dict) else None
+                    )
+                    existing_payload = raw_existing if isinstance(raw_existing, dict) else {}
+                    merged_payload = {**existing_payload, **payload}
+                    lbs = [
+                        lb
+                        for lb in (
+                            existing_payload.get("lookback_days"),
+                            payload.get("lookback_days"),
+                        )
+                        if isinstance(lb, int) and not isinstance(lb, bool)
+                    ]
+                    if lbs:
+                        merged_payload["lookback_days"] = max(lbs)
+                    update_data["payload_json"] = merged_payload
+                (
+                    db.table("job_queue")
+                    .update(update_data)
+                    .eq("queue", queue)
+                    .eq("dedupe_key", dedupe_key)
+                    .eq("status", "pending")
+                    .execute()
+                )
             return None
         raise
 
@@ -107,14 +157,18 @@ def fail(job_id: str, error: str, retry_delay_seconds: int) -> None:
 
 def heartbeat(job_id: str, worker_id: str, visibility_seconds: int) -> bool:
     """Extend a job's lock. Returns False if the lock was stolen (rare)."""
-    result = get_db().rpc(
-        "heartbeat_job",
-        {
-            "p_job_id": job_id,
-            "p_worker": worker_id,
-            "p_visibility_seconds": visibility_seconds,
-        },
-    ).execute()
+    result = (
+        get_db()
+        .rpc(
+            "heartbeat_job",
+            {
+                "p_job_id": job_id,
+                "p_worker": worker_id,
+                "p_visibility_seconds": visibility_seconds,
+            },
+        )
+        .execute()
+    )
     return bool(result.data)
 
 

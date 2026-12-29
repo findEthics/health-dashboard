@@ -1,7 +1,11 @@
+from datetime import datetime, timezone
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_user, get_db, verify_sync_secret
+from app.config import get_settings
 from app.rate_limit import limiter
 from app.services import job_queue
 
@@ -13,9 +17,17 @@ router = APIRouter(prefix="/api/sync", tags=["sync"])
 SYNC_TIMEOUT_MINUTES = 10
 
 
+class SyncRunRequest(BaseModel):
+    lookback_days: int | None = Field(default=None, ge=1, le=180)
+
+
 @router.post("/run")
 @limiter.limit("6/minute")
-async def trigger_sync(request: Request):
+async def trigger_sync(
+    request: Request,
+    response: Response,
+    body: SyncRunRequest | None = Body(default=None),
+):
     """Trigger an incremental sync.
 
     - Session cookie → enqueue an incremental_sync job for that user.
@@ -27,11 +39,12 @@ async def trigger_sync(request: Request):
     the second enqueue is a silent no-op and we return 202 anyway (the
     caller's intent — "make sure a sync happens" — is already satisfied).
     """
+    queue_name = get_settings().job_queue_name
     sync_secret = request.headers.get("X-Sync-Secret")
     if sync_secret:
         await verify_sync_secret(request)
         job_queue.enqueue(
-            queue="default",
+            queue=queue_name,
             job_type="incremental_sweep",
             dedupe_key="incremental_sweep",
         )
@@ -46,9 +59,15 @@ async def trigger_sync(request: Request):
     db = get_db()
     user_id = user["id"]
 
-    conn = db.table("oauth_connections").select("id").eq("user_id", user_id).eq(
-        "provider", "google_health"
-    ).eq("status", "active").maybe_single().execute()
+    conn = (
+        db.table("oauth_connections")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("provider", "google_health")
+        .eq("status", "active")
+        .maybe_single()
+        .execute()
+    )
     if not conn or not conn.data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -58,29 +77,109 @@ async def trigger_sync(request: Request):
     # Optimistic dedupe via the job queue's unique index. A stuck sync_run
     # row from a prior crash is no longer a blocker — the worker's
     # visibility timeout handles crash recovery independently.
+    payload: dict[str, Any] = {"user_id": user_id}
+    if body and body.lookback_days is not None:
+        payload["lookback_days"] = body.lookback_days
+
     job_queue.enqueue(
-        queue="default",
+        queue=queue_name,
         job_type="incremental_sync",
-        payload={"user_id": user_id},
+        payload=payload,
         dedupe_key=f"incremental:{user_id}",
+        wake_existing=True,
     )
     return {"status": "queued", "message": "Incremental sync enqueued"}
 
 
 @router.get("/status")
 async def sync_status(user: dict = Depends(get_current_user)):
-    """Get the latest sync run status for the authenticated user."""
+    """Get the latest sync run status and OAuth connection state for the user."""
     db = get_db()
     user_id = user["id"]
 
-    result = db.table("sync_runs").select(
-        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end, details_json"
-    ).eq("user_id", user_id).order("started_at", desc=True).limit(1).maybe_single().execute()
+    result = (
+        db.table("sync_runs")
+        .select(
+            "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end, details_json"
+        )
+        .eq("user_id", user_id)
+        .order("started_at", desc=True)
+        .limit(1)
+        .maybe_single()
+        .execute()
+    )
+    last_run = result.data if result and result.data else None
 
-    if not result or not result.data:
-        return {"status": "never_synced", "last_run": None}
+    if last_run and last_run.get("status") == "completed":
+        last_successful_sync_at = last_run.get("completed_at")
+    else:
+        ok_res = (
+            db.table("sync_runs")
+            .select("completed_at")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .order("completed_at", desc=True)
+            .limit(1)
+            .maybe_single()
+            .execute()
+        )
+        last_successful_sync_at = (
+            ok_res.data.get("completed_at") if ok_res and ok_res.data else None
+        )
 
-    return {"status": result.data["status"], "last_run": result.data}
+    conn_res = (
+        db.table("oauth_connections")
+        .select("status, updated_at, created_at")
+        .eq("user_id", user_id)
+        .eq("provider", "google_health")
+        .maybe_single()
+        .execute()
+    )
+    conn_data = conn_res.data if conn_res and conn_res.data else None
+    connection_status = (conn_data.get("status") or "missing") if conn_data else "missing"
+
+    token_age_days: int | None = None
+    if connection_status == "active" and conn_data:
+        connected_at_raw = conn_data.get("updated_at") or conn_data.get("created_at")
+        if connected_at_raw:
+            try:
+                dt = datetime.fromisoformat(str(connected_at_raw).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                token_age_days = max(0, (datetime.now(timezone.utc) - dt).days)
+            except ValueError:
+                token_age_days = None
+
+    queue_name = get_settings().job_queue_name
+    job_res = (
+        db.table("job_queue")
+        .select("status, attempts, run_at")
+        .eq("queue", queue_name)
+        .eq("dedupe_key", f"incremental:{user_id}")
+        .in_("status", ["pending", "running"])
+        .order("run_at", desc=False)
+        .limit(1)
+        .maybe_single()
+        .execute()
+    )
+    pending_job = (
+        {
+            "status": job_res.data["status"],
+            "attempts": job_res.data.get("attempts", 0),
+            "run_at": job_res.data.get("run_at"),
+        }
+        if job_res and job_res.data
+        else None
+    )
+
+    return {
+        "status": last_run["status"] if last_run else "never_synced",
+        "last_run": last_run,
+        "connection_status": connection_status,
+        "last_successful_sync_at": last_successful_sync_at,
+        "pending_job": pending_job,
+        "token_age_days": token_age_days,
+    }
 
 
 @router.get("/history")
@@ -98,9 +197,16 @@ async def sync_history(
     db = get_db()
     user_id = user["id"]
 
-    result = db.table("sync_runs").select(
-        "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end, details_json"
-    ).eq("user_id", user_id).order("started_at", desc=True).limit(limit).execute()
+    result = (
+        db.table("sync_runs")
+        .select(
+            "id, sync_type, status, started_at, completed_at, records_processed, error_message, window_start, window_end, details_json"
+        )
+        .eq("user_id", user_id)
+        .order("started_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
 
     return {"runs": result.data or [], "count": len(result.data or [])}
 
@@ -113,7 +219,7 @@ async def trigger_reconcile(
     """Nightly reconcile sweep — re-fetches the last 30 days for all active users.
     Called by pg_cron; requires X-Sync-Secret header."""
     job_queue.enqueue(
-        queue="default",
+        queue=get_settings().job_queue_name,
         job_type="reconcile_sweep",
         dedupe_key="reconcile_sweep",
     )

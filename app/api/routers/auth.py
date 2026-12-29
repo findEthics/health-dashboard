@@ -40,14 +40,17 @@ def _require_delete_confirmation(body: DeleteConfirmation) -> None:
 def _write_deletion_audit(db: Any, user_id: str, action: str, request: Request) -> None:
     """Best-effort audit record for a destructive operation (GDPR accountability)."""
     try:
-        db.table("deletion_audit_log").insert({
-            "user_id": user_id,
-            "action": action,
-            "ip": request.client.host if request.client else None,
-            "user_agent": request.headers.get("user-agent"),
-        }).execute()
+        db.table("deletion_audit_log").insert(
+            {
+                "user_id": user_id,
+                "action": action,
+                "ip": request.client.host if request.client else None,
+                "user_agent": request.headers.get("user-agent"),
+            }
+        ).execute()
     except Exception:
         logger.exception("Failed to write deletion audit record for user %s", user_id)
+
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -163,8 +166,7 @@ async def google_oauth_callback(
 
             # Get user info
             userinfo_resp = await client.get(
-                GOOGLE_USERINFO_URL,
-                headers={"Authorization": f"Bearer {tokens['access_token']}"}
+                GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {tokens['access_token']}"}
             )
             if userinfo_resp.status_code != 200:
                 return RedirectResponse(url="/connect?error=userinfo_failed")
@@ -177,6 +179,7 @@ async def google_oauth_callback(
     google_subject_id = userinfo["id"]
 
     from app.services.ownership import admits_google_identity
+
     if not admits_google_identity(db, userinfo):
         return RedirectResponse(url="/connect?error=owner_access_required")
 
@@ -189,9 +192,9 @@ async def google_oauth_callback(
     }
 
     try:
-        user_result = db.table("users").update(user_data).eq(
-            "google_subject_id", google_subject_id
-        ).execute()
+        user_result = (
+            db.table("users").update(user_data).eq("google_subject_id", google_subject_id).execute()
+        )
         user = user_result.data[0]
         user_id = user["id"]
     except Exception:
@@ -199,21 +202,28 @@ async def google_oauth_callback(
 
     # Check if this is a first connection
     try:
-        existing_conn = db.table("oauth_connections").select(
-            "id,refresh_token_encrypted"
-        ).eq(
-            "user_id", user_id
-        ).eq(
-            "provider", "google_health"
-        ).maybe_single().execute()
+        existing_conn = (
+            db.table("oauth_connections")
+            .select("id,refresh_token_encrypted")
+            .eq("user_id", user_id)
+            .eq("provider", "google_health")
+            .maybe_single()
+            .execute()
+        )
         is_first_connection = not existing_conn or existing_conn.data is None
     except Exception:
         return RedirectResponse(url="/connect?error=connection_lookup_failed")
 
     # Google can omit a refresh token on a subsequent authorization. Preserve
     # the existing encrypted token rather than replacing it with an empty one.
-    stored_refresh = encrypt(tokens["refresh_token"]) if tokens.get("refresh_token") else (
-        existing_conn.data.get("refresh_token_encrypted") if existing_conn and existing_conn.data else None
+    stored_refresh = (
+        encrypt(tokens["refresh_token"])
+        if tokens.get("refresh_token")
+        else (
+            existing_conn.data.get("refresh_token_encrypted")
+            if existing_conn and existing_conn.data
+            else None
+        )
     )
     if not stored_refresh:
         return RedirectResponse(url="/connect?error=refresh_token_required")
@@ -238,10 +248,7 @@ async def google_oauth_callback(
     }
 
     try:
-        db.table("oauth_connections").upsert(
-            conn_data,
-            on_conflict="user_id,provider"
-        ).execute()
+        db.table("oauth_connections").upsert(conn_data, on_conflict="user_id,provider").execute()
     except Exception:
         return RedirectResponse(url="/connect?error=token_storage_failed")
 
@@ -251,25 +258,31 @@ async def google_oauth_callback(
 
     try:
         from app.api.deps import hash_session_token
-        db.table("app_sessions").insert({
-            "user_id": user_id,
-            # Store the sha256 hash so a DB read cannot be replayed as a live
-            # cookie. Legacy `session_token` column is left NULL for new rows;
-            # deps.get_current_user() still validates old plaintext rows during
-            # rollout so existing users are not logged out.
-            "session_token_hash": hash_session_token(session_token),
-            "expires_at": session_expires.isoformat(),
-        }).execute()
+
+        db.table("app_sessions").insert(
+            {
+                "user_id": user_id,
+                # Store the sha256 hash so a DB read cannot be replayed as a live
+                # cookie. Legacy `session_token` column is left NULL for new rows;
+                # deps.get_current_user() still validates old plaintext rows during
+                # rollout so existing users are not logged out.
+                "session_token_hash": hash_session_token(session_token),
+                "expires_at": session_expires.isoformat(),
+            }
+        ).execute()
     except Exception as exc:
         logger.exception("session_creation_failed", extra={"user_id": user_id})
-        return RedirectResponse(url=f"/connect?error=session_creation_failed&reason={type(exc).__name__}")
+        return RedirectResponse(
+            url=f"/connect?error=session_creation_failed&reason={type(exc).__name__}"
+        )
 
     # Trigger initial backfill if first connection
     if is_first_connection:
         try:
             from app.services import job_queue
+
             job_queue.enqueue(
-                queue="default",
+                queue=settings.job_queue_name,
                 job_type="initial_backfill",
                 payload={"user_id": user_id, "access_token": tokens["access_token"]},
                 dedupe_key=f"backfill:{user_id}",
@@ -281,8 +294,14 @@ async def google_oauth_callback(
     if not is_first_connection:
         try:
             from app.services import job_queue
-            job_queue.enqueue(queue="default", job_type="incremental_sync",
-                              payload={"user_id": user_id}, dedupe_key=f"incremental:{user_id}")
+
+            job_queue.enqueue(
+                queue=settings.job_queue_name,
+                job_type="incremental_sync",
+                payload={"user_id": user_id},
+                dedupe_key=f"incremental:{user_id}",
+                wake_existing=True,
+            )
         except Exception:
             logger.exception("Reconnect sync enqueue failed; scheduled sync will retry")
 
@@ -315,28 +334,24 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
 
     # Get refresh token to revoke
     try:
-        conn = db.table("oauth_connections").select(
-            "refresh_token_encrypted"
-        ).eq(
-            "user_id", user_id
-        ).eq(
-            "provider", "google_health"
-        ).maybe_single().execute()
+        conn = (
+            db.table("oauth_connections")
+            .select("refresh_token_encrypted")
+            .eq("user_id", user_id)
+            .eq("provider", "google_health")
+            .maybe_single()
+            .execute()
+        )
 
         if conn and conn.data:
             try:
                 refresh_token = decrypt(conn.data["refresh_token_encrypted"])
                 async with httpx.AsyncClient() as client:
-                    await client.post(
-                        GOOGLE_REVOKE_URL,
-                        params={"token": refresh_token}
-                    )
+                    await client.post(GOOGLE_REVOKE_URL, params={"token": refresh_token})
             except Exception:
                 pass  # Best-effort revocation
 
-            db.table("oauth_connections").update(
-                {"status": "revoked"}
-            ).eq(
+            db.table("oauth_connections").update({"status": "revoked"}).eq(
                 "user_id", user_id
             ).execute()
     except Exception:
@@ -346,6 +361,7 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
     session_token = request.cookies.get("health_session")
     if session_token:
         from app.api.deps import hash_session_token
+
         token_hash = hash_session_token(session_token)
         try:
             db.table("app_sessions").delete().or_(
@@ -354,10 +370,7 @@ async def disconnect(request: Request, user: dict = Depends(get_current_user)):
         except Exception:
             pass
 
-    response = Response(
-        content='{"status": "disconnected"}',
-        media_type="application/json"
-    )
+    response = Response(content='{"status": "disconnected"}', media_type="application/json")
     response.delete_cookie("health_session")
     return response
 
@@ -417,6 +430,7 @@ async def delete_account(
     session_token = request.cookies.get("health_session")
     if session_token:
         from app.api.deps import hash_session_token
+
         token_hash = hash_session_token(session_token)
         try:
             db.table("app_sessions").delete().or_(
@@ -425,10 +439,7 @@ async def delete_account(
         except Exception:
             pass
 
-    response = Response(
-        content='{"status": "deleted"}',
-        media_type="application/json"
-    )
+    response = Response(content='{"status": "deleted"}', media_type="application/json")
     response.delete_cookie("health_session")
     return response
 
@@ -440,28 +451,28 @@ async def auth_status(user: dict = Depends(get_current_user)):
     user_id = user["id"]
 
     try:
-        conn: Any = db.table("oauth_connections").select(
-            "scopes_granted, status"
-        ).eq(
-            "user_id", user_id
-        ).eq(
-            "provider", "google_health"
-        ).maybe_single().execute()
+        conn: Any = (
+            db.table("oauth_connections")
+            .select("scopes_granted, status")
+            .eq("user_id", user_id)
+            .eq("provider", "google_health")
+            .maybe_single()
+            .execute()
+        )
     except Exception:
         conn = {"data": None}
 
     try:
-        last_sync: Any = db.table("sync_runs").select(
-            "completed_at"
-        ).eq(
-            "user_id", user_id
-        ).eq(
-            "status", "completed"
-        ).order(
-            "completed_at", desc=True
-        ).limit(
-            1
-        ).maybe_single().execute()
+        last_sync: Any = (
+            db.table("sync_runs")
+            .select("completed_at")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .order("completed_at", desc=True)
+            .limit(1)
+            .maybe_single()
+            .execute()
+        )
     except Exception:
         last_sync = {"data": None}
 
